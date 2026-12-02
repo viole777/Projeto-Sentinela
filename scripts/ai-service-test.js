@@ -4,10 +4,15 @@ const assert = require('node:assert/strict');
 const {
   buildCompactAiContext,
   normalizeAiPayload,
-  buildLocalClinicalSummary
+  buildLocalClinicalSummary,
+  getAiModel,
+  DEFAULT_AI_MODEL
 } = require('../backend/src/services/aiService');
 
 function run() {
+  assert.equal(DEFAULT_AI_MODEL, "gemini-3.5-flash-lite");
+  assert.equal(getAiModel({}), "gemini-3.5-flash-lite", "O modelo padrão deve ser Gemini 3.5 Flash-Lite");
+  assert.equal(getAiModel({ AI_MODEL: "gemini-custom" }), "gemini-custom", "A configuração explícita do ambiente deve continuar prevalecendo");
   const patient = {
     nome: 'Paciente Confidencial',
     cpf: '123.456.789-00',

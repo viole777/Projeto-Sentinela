@@ -775,6 +775,15 @@ router.post('/api/v1/purchase-requests/:id/decision',requirePermission('purchasi
   await client.query('COMMIT');return res.json({item:r.rows[0]});
  }catch(e){await client.query('ROLLBACK').catch(()=>{});return next(e);}finally{client.release();}
 });
+router.get('/api/v1/admin/users',requirePermission('professionals.read'),async(req,res,next)=>{
+ if(!usingPostgres())return unavailable(res);
+ const client=await getPool().connect();
+ try{
+  const result=await client.query("SELECT u.id,u.name,u.username,u.email,COALESCE(NULLIF(u.role,''),r.name) AS role,u.unit,u.active,u.created_at FROM users u LEFT JOIN roles r ON r.id=u.role_id ORDER BY u.name NULLS LAST,u.username LIMIT 500");
+  await audit(req,client,'read','user_directory',null,null,{count:result.rowCount});
+  return res.json({items:result.rows,source:'PostgreSQL'});
+ }catch(e){return next(e);}finally{client.release();}
+});
 router.get('/api/v1/professional-registry',requirePermission('professionals.read'),async(req,res,next)=>{
  if(!ensureUnit(req,res))return;if(!usingPostgres())return unavailable(res);
  const client=await getPool().connect();

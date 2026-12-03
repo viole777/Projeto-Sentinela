@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import { Building2, Save, Plus, RefreshCw, Users, ShieldCheck } from 'lucide-react';
 import { Button, Card, Input, PageHeader } from '../components/ui';
 
@@ -60,7 +61,7 @@ export function InstitutionalAdminPage({ mode }: { mode: 'units' | 'access' }) {
 
   const selectedUserData = useMemo(() => users.find(user => String(user.id) === selectedUser), [users, selectedUser]);
 
-  async function createUnit(event: React.FormEvent) {
+  async function createUnit(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError(''); setNotice('');
     try {
       await readJson('/api/v1/admin/units', {

@@ -60,6 +60,11 @@ function createUnitRouter({ requireAuth, requirePermission, getPool, usingPostgr
         return res.status(403).json({ erro: 'A conta não possui vínculo ativo com essa unidade.', codigo: 'UNIT_MEMBERSHIP_REQUIRED' });
       }
       req.user.unit = membership.rows[0].unit_id;
+      await getPool().query(
+        `UPDATE users SET unit=$2
+          WHERE LOWER(username)=LOWER($1) OR (email IS NOT NULL AND LOWER(email)=LOWER($1))`,
+        [String(req.user?.usuario || req.user?.username || req.user?.email || ''), membership.rows[0].unit_id]
+      );
       const token = parseSessionToken(req);
       if (!token) return res.status(401).json({ erro: 'Autenticação necessária.' });
       await sessions.touch(token, req.user);

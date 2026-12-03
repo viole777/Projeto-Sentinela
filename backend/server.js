@@ -1636,6 +1636,16 @@ app.use(require("./src/routes/clinicalPlatform").createClinicalPlatformRouter({
     usingPostgres
 }));
 
+// Diretório institucional: vínculo explícito de usuários, seleção da unidade ativa
+// e administração de unidades sem conceder acesso clínico implícito.
+app.use(require("./src/routes/units").createUnitRouter({
+    requireAuth,
+    requirePermission,
+    getPool,
+    usingPostgres,
+    sessions
+}));
+
 // Módulos sem API própria não recebem CRUD genérico. A interface deve usar
 // somente endpoints versionados e validados; rotas legadas não são montadas.
 

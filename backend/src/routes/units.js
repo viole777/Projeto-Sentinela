@@ -148,11 +148,14 @@ function createUnitRouter({ requireAuth, requirePermission, getPool, usingPostgr
     if (!Number.isSafeInteger(userId) || userId < 1 || memberships.length > 50) {
       return res.status(400).json({ erro: 'Usuário ou lista de vínculos inválida.' });
     }
-    const normalized = memberships.map(item => ({
+    const hasExplicitDefault = memberships.some(item => item?.isDefault === true);
+    const normalized = memberships.map((item, index) => ({
       unitId: String(item?.unitId || '').trim(),
-      isDefault: item?.isDefault === true
+      isDefault: item?.isDefault === true || (!hasExplicitDefault && index === 0)
     }));
-    if (normalized.some(item => !item.unitId) || normalized.filter(item => item.isDefault).length > 1) {
+    if (normalized.some(item => !item.unitId)
+      || normalized.filter(item => item.isDefault).length > 1
+      || new Set(normalized.map(item => item.unitId)).size !== normalized.length) {
       return res.status(400).json({ erro: 'Informe vínculos válidos e no máximo uma unidade padrão.' });
     }
     const client = await getPool().connect();

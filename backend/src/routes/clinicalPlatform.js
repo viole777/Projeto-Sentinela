@@ -140,8 +140,16 @@ function createClinicalPlatformRouter({requirePermission,getPool,usingPostgres})
  });
  router.get('/api/v1/integrations/status',requirePermission('integration.manage'),async(req,res,next)=>{
   if(!usingPostgres())return unavailable(res);
-  try{const schema=await getPool().query("SELECT to_regclass('public.external_integration_registry') AS registry");if(!schema.rows[0]?.registry)return res.status(503).json({erro:'Registro de integrações não encontrado. Execute npm run db:migrate:clinical no ambiente conectado ao PostgreSQL.',codigo:'INTEGRATION_REGISTRY_MIGRATION_REQUIRED'});const r=await getPool().query('SELECT provider,enabled,endpoint_configured,credentials_configured,homologated,last_verified_at FROM external_integration_registry ORDER BY provider');return res.json({integrations:r.rows});}
-  catch(e){return next(e);}
+  try{
+   const pool=getPool();
+   const schema=await pool.query("SELECT to_regclass('public.external_integration_registry') AS registry");
+   if(!schema.rows[0]?.registry)return res.status(503).json({erro:'Registro de integrações não encontrado. Execute npm run db:migrate:clinical no ambiente conectado ao PostgreSQL.',codigo:'INTEGRATION_REGISTRY_MIGRATION_REQUIRED'});
+   const r=await pool.query('SELECT provider,enabled,endpoint_configured,credentials_configured,homologated,last_verified_at FROM external_integration_registry ORDER BY provider');
+   return res.json({integrations:r.rows});
+  }catch(e){
+   console.error('[clinical-platform] integration status unavailable', {code:e?.code||'UNKNOWN',name:e?.name||'Error'});
+   return res.status(503).json({erro:'Não foi possível consultar o registro de integrações no PostgreSQL. Verifique a conexão Neon e aplique as migrações clínicas.',codigo:'INTEGRATION_STATUS_UNAVAILABLE',requestId:req.get('x-request-id')||null});
+  }
  });
  router.get('/api/v1/patient-identities',requirePermission('patients.identity.read'),async(req,res,next)=>{
   if(!ensureUnit(req,res))return;if(!usingPostgres())return unavailable(res);

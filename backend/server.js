@@ -139,6 +139,10 @@ app.get(/^\/app(?:\/.*)?$/, (req, res, next) => {
     if (!hasFrontendV2) return next();
     res.sendFile(path.join(FRONTEND_V2_DIST, "index.html"));
 });
+app.get(["/relatorios/gerencial", "/faturamento/dashboard"], (req, res, next) => {
+    if (!hasFrontendV2) return next();
+    res.sendFile(path.join(FRONTEND_V2_DIST, "index.html"));
+});
 
 
 

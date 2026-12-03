@@ -27,6 +27,12 @@ assert.match(app, /path="\/faturamento\/dashboard"/, 'legacy billing dashboard d
 assert.match(advanced, /unitScopedEndpoints\.has\(c\.endpoint\)/, 'unit-scoped modules must not issue requests without a unit');
 assert.match(advanced, /readPermissionByEndpoint\[c\.endpoint\]/, 'module reads must be permission-gated before fetching');
 assert.ok(advanced.includes("endpoint:'/api/v1/reports/production'"), 'management and billing dashboards must use the implemented reports API');
+assert.ok(advanced.includes("endpoint:'/api/v1/admin/users'"), 'admin user and professional directories must use the PostgreSQL-backed endpoint');
+assert.ok(advanced.includes("endpoint:'/roles'"), 'role directory must use the existing server roles endpoint');
+assert.match(advanced, /blockedModuleEndpoints\.has\(c\.endpoint\)/, 'unsupported legacy modules must not issue requests to nonexistent endpoints');
+const clinicalRoutes = fs.readFileSync(path.join(root,'backend/src/routes/clinicalPlatform.js'),'utf8');
+assert.match(clinicalRoutes, /router\.get\('\/api\/v1\/admin\/users',requirePermission\('professionals\.read'\)/, 'admin user directory must be permission-gated');
+assert.match(clinicalRoutes, /INTEGRATION_STATUS_UNAVAILABLE/, 'integration status failures must return a structured service-unavailable response');
 
 assert.ok(advanced.includes("endpoint:'/api/v1/nursing-evolutions'"), 'nursing evolutions must use the validated v1 API');
 assert.ok(advanced.includes("endpoint:'/api/v1/prescriptions'"), 'prescriptions must use the validated v1 API');

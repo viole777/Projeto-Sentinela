@@ -7,7 +7,9 @@ type Unit = { unit_id: string; name: string; cnes?: string | null; municipality?
 type User = { id: number; name?: string; username: string; role?: string; unit?: string; active?: boolean };
 
 async function readJson(url: string, init?: RequestInit) {
-  const response = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json', ...(init?.headers || {}) }, ...init });
+  const headers = new Headers(init?.headers);
+  headers.set('Accept', 'application/json');
+  const response = await fetch(url, { ...init, credentials: 'include', headers });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(String(payload.erro || payload.error || 'Não foi possível concluir a operação.'));
   return payload;
@@ -47,6 +49,7 @@ export function InstitutionalAdminPage({ mode }: { mode: 'units' | 'access' }) {
   useEffect(() => {
     if (mode !== 'access' || !selectedUser) { setMemberships([]); setDefaultUnit(''); return; }
     let active = true;
+    setMemberships([]); setDefaultUnit('');
     readJson(`/api/v1/admin/users/${selectedUser}/units`)
       .then(payload => {
         if (!active) return;

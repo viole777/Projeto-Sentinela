@@ -262,9 +262,9 @@ export function AppShell() {
         <button className="sent-icon-button sent-mobile-menu" aria-label="Abrir menu" onClick={() => setMobileOpen(true)}><Menu size={21}/></button>
         <div className="sent-topbar-context"><span className="sent-context-kicker">SENTINELA / OPERAÇÕES</span><strong>{activeLabel}</strong></div>
         <div className="sent-topbar-actions">
-          {unitOptions.length > 0 && <label className="sent-unit-switcher" aria-label="Unidade de trabalho">
+          {unitOptions.length > 0 && <label className="hidden md:flex items-center gap-2 rounded-lg border px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} aria-label="Unidade de trabalho">
             <Building2 size={15}/>
-            <select aria-label="Selecionar unidade de trabalho" value={activeUnit} onChange={event => void changeUnit(event.target.value)}>
+            <select className="max-w-40 bg-transparent outline-none" aria-label="Selecionar unidade de trabalho" value={activeUnit} onChange={event => void changeUnit(event.target.value)}>
               {!activeUnit && <option value="">Selecionar unidade</option>}
               {unitOptions.map(unit => <option key={unit.unit_id} value={unit.unit_id}>{unit.name}</option>)}
             </select>

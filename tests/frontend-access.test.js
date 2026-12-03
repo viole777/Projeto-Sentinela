@@ -21,6 +21,12 @@ assert.match(shell, /authReady\s*\?\s*<Outlet\/>/, 'protected pages must wait fo
 assert.match(shell, /setAuthError\(status === 503/, 'authorization infrastructure failures must not be presented as an ordinary login failure');
 assert.match(app, /function Protected\(/, 'frontend routes must use a permission guard');
 assert.match(app, /<Protected path=\{routePath\}>/, 'advanced routes must be guarded too');
+assert.match(shell, /sessionStorage\.setItem\('sentinelaUnit', String\(me\.unit \|\| ''\)\)/, 'frontend must retain the server-issued unit scope');
+assert.match(app, /path="\/relatorios\/gerencial"/, 'legacy management report deep link must resolve');
+assert.match(app, /path="\/faturamento\/dashboard"/, 'legacy billing dashboard deep link must resolve');
+assert.match(advanced, /unitScopedEndpoints\.has\(c\.endpoint\)/, 'unit-scoped modules must not issue requests without a unit');
+assert.match(advanced, /readPermissionByEndpoint\[c\.endpoint\]/, 'module reads must be permission-gated before fetching');
+assert.ok(advanced.includes("endpoint:'/api/v1/reports/production'"), 'management and billing dashboards must use the implemented reports API');
 
 assert.ok(advanced.includes("endpoint:'/api/v1/nursing-evolutions'"), 'nursing evolutions must use the validated v1 API');
 assert.ok(advanced.includes("endpoint:'/api/v1/prescriptions'"), 'prescriptions must use the validated v1 API');

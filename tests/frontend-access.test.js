@@ -80,3 +80,17 @@ assert.ok(advanced.includes("endpoint:'/api/v1/billing-batches'"),'billing UI mu
 assert.ok(advanced.includes('billing.validate'),'batch validation actions must be permission-gated');
 assert.ok(advanced.includes('validateBillingBatch'),'batch validation must be connected to the API');
 assert.ok(advanced.includes('recordIds:form.recordIds.split'),'batch form must parse record IDs into the API payload');
+
+const unitRoutes = fs.readFileSync(path.join(root,'backend/src/routes/units.js'),'utf8');
+const unitMigration = fs.readFileSync(path.join(root,'database/migrations/20261203_institutional_units.sql'),'utf8');
+const unitAdmin = fs.readFileSync(path.join(root,'frontend-v2/src/pages/InstitutionalAdmin.tsx'),'utf8');
+assert.match(unitRoutes, /router\\.get\\('\/api\/v1\/units\/available'/, 'users must be able to load their authorized unit memberships');
+assert.match(unitRoutes, /router\\.post\\('\/api\/v1\/units\/active'/, 'users must be able to switch only to an authorized unit');
+assert.match(unitRoutes, /router\\.put\\('\/api\/v1\/admin\/users\/:userId\/units'/, 'administrators must be able to assign user unit memberships');
+assert.match(unitMigration, /CREATE TABLE IF NOT EXISTS user_unit_memberships/, 'unit memberships must be persisted in PostgreSQL');
+assert.match(shell, /fetch\('\/api\/v1\/units\/available'/, 'the application shell must load unit memberships');
+assert.match(shell, /changeUnit\(unitId: string\)/, 'the application shell must switch the active unit');
+assert.match(app, /InstitutionalAdminPage mode="units"/, 'unit directory must use its dedicated management page');
+assert.match(app, /InstitutionalAdminPage mode="access"/, 'user unit access must use its dedicated management page');
+assert.doesNotMatch(advanced, /Este módulo consulta dados vinculados a uma unidade/, 'frontend must not show the obsolete unit warning');
+assert.match(unitAdmin, /Salvar vínculos/, 'administrators must be able to save explicit user-unit memberships');

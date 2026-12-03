@@ -140,7 +140,7 @@ function createClinicalPlatformRouter({requirePermission,getPool,usingPostgres})
  });
  router.get('/api/v1/integrations/status',requirePermission('integration.manage'),async(req,res,next)=>{
   if(!usingPostgres())return unavailable(res);
-  try{const r=await getPool().query('SELECT provider,enabled,endpoint_configured,credentials_configured,homologated,last_verified_at FROM external_integration_registry ORDER BY provider');return res.json({integrations:r.rows});}
+  try{const schema=await getPool().query("SELECT to_regclass('public.external_integration_registry') AS registry");if(!schema.rows[0]?.registry)return res.status(503).json({erro:'Registro de integrações não encontrado. Execute npm run db:migrate:clinical no ambiente conectado ao PostgreSQL.',codigo:'INTEGRATION_REGISTRY_MIGRATION_REQUIRED'});const r=await getPool().query('SELECT provider,enabled,endpoint_configured,credentials_configured,homologated,last_verified_at FROM external_integration_registry ORDER BY provider');return res.json({integrations:r.rows});}
   catch(e){return next(e);}
  });
  router.get('/api/v1/patient-identities',requirePermission('patients.identity.read'),async(req,res,next)=>{

@@ -21,7 +21,7 @@ assert.match(shell, /authReady\s*\?\s*<Outlet\/>/, 'protected pages must wait fo
 assert.match(shell, /setAuthError\(status === 503/, 'authorization infrastructure failures must not be presented as an ordinary login failure');
 assert.match(app, /function Protected\(/, 'frontend routes must use a permission guard');
 assert.match(app, /<Protected path=\{routePath\}>/, 'advanced routes must be guarded too');
-assert.match(shell, /sessionStorage\.setItem\('sentinelaUnit', String\(me\.unit \|\| ''\)\)/, 'frontend must retain the server-issued unit scope');
+assert.match(shell, /sessionStorage\.setItem\('sentinelaUnit', selected\.unit_id\)/, 'frontend must persist the selected authorized unit scope');
 assert.match(app, /path="\/relatorios\/gerencial"/, 'legacy management report deep link must resolve');
 assert.match(app, /path="\/faturamento\/dashboard"/, 'legacy billing dashboard deep link must resolve');
 assert.match(advanced, /unitScopedEndpoints\.has\(c\.endpoint\)/, 'unit-scoped modules must not issue requests without a unit');

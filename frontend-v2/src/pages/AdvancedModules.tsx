@@ -122,7 +122,7 @@ export function AdvancedModulePage({page}:{page:string}){
  };
  const hasPermission=(permission:string)=>{try{const permissions=JSON.parse(sessionStorage.getItem('sentinelaPermissions')||'[]');return Array.isArray(permissions)&&permissions.includes(permission);}catch{return false;}};
  const readPermissionByEndpoint:Record<string,string>={'/api/v1/protocols':'settings.manage','/api/v1/billing-batches':'billing.read','/api/v1/reports/production':'reports.read'};
- const unitScopedEndpoints=new Set(['/api/v1/protocols','/api/v1/billing-batches','/api/v1/reports/production']);
+ const unitScopedEndpoints=new Set(['/api/v1/appointments','/api/v1/nursing-evolutions','/api/v1/prescriptions','/api/v1/bed-map','/api/v1/hospitalizations','/api/v1/discharges','/api/v1/billing-batches','/api/v1/vital-signs','/api/v1/exam-orders','/api/v1/soap-notes','/api/v1/care-plans','/api/v1/medication-administrations','/api/v1/incidents','/api/v1/protocols','/api/v1/allergies','/api/v1/dispensations','/api/v1/medication-lots','/api/v1/stock-movements','/api/v1/purchase-requests','/api/v1/billing-denials','/api/v1/professional-shifts','/api/v1/reports/production','/api/v1/professional-registry']);
  // Legacy endpoints remain fail-closed. These modules use the dedicated v1
  // clinical routes with server-side permissions, schemas and audit records.
  const blockedModuleEndpoints=new Set([

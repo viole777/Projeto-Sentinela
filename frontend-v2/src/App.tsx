@@ -32,6 +32,8 @@ export default function App() {
     <Route path="/login" element={<Login />} />
     <Route path="/primeiro-acesso" element={<Login mode="first" />} />
     <Route path="/recuperar-senha" element={<Login mode="recover" />} />
+    <Route path="/relatorios/gerencial" element={<Navigate to="/app/dashboard-gerencial" replace />} />
+    <Route path="/faturamento/dashboard" element={<Navigate to="/app/faturamento-dashboard" replace />} />
     <Route path="/app" element={<AppShell />}>
       <Route index element={<Navigate to="dashboard" replace />} />
       <Route path="dashboard" element={<Protected path="/app/dashboard"><Dashboard /></Protected>} />

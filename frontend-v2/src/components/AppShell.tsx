@@ -122,6 +122,7 @@ export function AppShell() {
         sessionStorage.setItem('sentinelaRole', String(me.role || me.tipo || ''));
         sessionStorage.setItem('sentinelaPermissions', JSON.stringify(Array.isArray(me.permissions) ? me.permissions : []));
         sessionStorage.setItem('sentinelaNome', String(me.nome || me.usuario || ''));
+        sessionStorage.setItem('sentinelaUnit', String(me.unit || ''));
         setPermissionRevision(value => value + 1);
         setAuthReady(true);
       })
@@ -130,6 +131,7 @@ export function AppShell() {
         sessionStorage.removeItem('sentinelaPermissions');
         sessionStorage.removeItem('sentinelaRole');
         sessionStorage.removeItem('sentinelaNome');
+        sessionStorage.removeItem('sentinelaUnit');
         const status = (error as Error & { status?: number })?.status;
         setAuthError(status === 503
           ? 'O serviço de autenticação ou permissões está indisponível. Tente novamente em instantes.'
@@ -168,6 +170,7 @@ export function AppShell() {
       sessionStorage.removeItem('sentinelaPermissions');
       sessionStorage.removeItem('sentinelaRole');
       sessionStorage.removeItem('sentinelaNome');
+      sessionStorage.removeItem('sentinelaUnit');
       navigate('/login', { replace: true });
     } catch {
       setAuthError('Não foi possível encerrar a sessão com segurança. Verifique a conexão e tente novamente.');

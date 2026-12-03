@@ -47,6 +47,33 @@ WHERE u.unit IS NOT NULL AND btrim(u.unit) <> ''
 ON CONFLICT(user_id, unit_id) DO UPDATE
 SET active = TRUE, is_default = TRUE;
 
+-- Professionals already registered to a clinical unit also receive that explicit
+-- membership when their legacy users.unit field is empty.
+INSERT INTO user_unit_memberships(user_id, unit_id, is_default, created_by)
+SELECT pr.user_id, btrim(pr.unit_id), TRUE, 'migration:20261203_professional_registry'
+FROM professional_registry pr
+JOIN institutional_units i ON i.unit_id = btrim(pr.unit_id)
+WHERE pr.unit_id IS NOT NULL AND btrim(pr.unit_id) <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM user_unit_memberships existing
+    WHERE existing.user_id = pr.user_id AND existing.active = TRUE AND existing.is_default = TRUE
+  )
+ON CONFLICT(user_id, unit_id) DO UPDATE
+SET active = TRUE, is_default = CASE
+  WHEN EXISTS (
+    SELECT 1 FROM user_unit_memberships existing
+    WHERE existing.user_id = EXCLUDED.user_id AND existing.active = TRUE AND existing.is_default = TRUE
+      AND existing.unit_id <> EXCLUDED.unit_id
+  ) THEN user_unit_memberships.is_default
+  ELSE TRUE
+END;
+
+UPDATE users u
+SET unit = membership.unit_id
+FROM user_unit_memberships membership
+WHERE membership.user_id = u.id AND membership.active = TRUE AND membership.is_default = TRUE
+  AND (u.unit IS NULL OR btrim(u.unit) = '');
+
 -- Enforce one default membership per user without destroying other memberships.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_unit_one_default
   ON user_unit_memberships(user_id) WHERE is_default = TRUE AND active = TRUE;

@@ -94,3 +94,6 @@ assert.match(app, /InstitutionalAdminPage mode="units"/, 'unit directory must us
 assert.match(app, /InstitutionalAdminPage mode="access"/, 'user unit access must use its dedicated management page');
 assert.doesNotMatch(advanced, /Este módulo consulta dados vinculados a uma unidade/, 'frontend must not show the obsolete unit warning');
 assert.match(unitAdmin, /Salvar vínculos/, 'administrators must be able to save explicit user-unit memberships');
+
+assert.doesNotMatch(clinicalRoutes, /Conta sem unidade vinculada/, 'clinical APIs must not expose the obsolete unit warning');
+assert.match(clinicalRoutes, /codigo:'UNIT_CONTEXT_REQUIRED'/, 'clinical APIs must fail closed with a non-verbose unit context code');

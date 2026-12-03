@@ -59,14 +59,22 @@ function createUnitRouter({ requireAuth, requirePermission, getPool, usingPostgr
       if (!membership.rowCount) {
         return res.status(403).json({ erro: 'A conta não possui vínculo ativo com essa unidade.', codigo: 'UNIT_MEMBERSHIP_REQUIRED' });
       }
-      req.user.unit = membership.rows[0].unit_id;
+      const token = parseSessionToken(req);
+      if (!token) return res.status(401).json({ erro: 'Autenticação necessária.' });
+      const previousUnit = String(req.user?.unit || '');
       await getPool().query(
         `UPDATE users SET unit=$2
           WHERE LOWER(username)=LOWER($1) OR (email IS NOT NULL AND LOWER(email)=LOWER($1))`,
         [String(req.user?.usuario || req.user?.username || req.user?.email || ''), membership.rows[0].unit_id]
       );
-      const token = parseSessionToken(req);
-      if (!token) return res.status(401).json({ erro: 'Autenticação necessária.' });
+      req.user.unit = membership.rows[0].unit_id;
+      await getPool().query(
+        `INSERT INTO clinical_audit_events(actor_username,actor_role,unit_id,action,resource_type,metadata)
+         VALUES($1,$2,$3,'update','active_unit_context',$4::jsonb)`,
+        [String(req.user?.usuario || req.user?.username || 'unknown'),
+         String(req.user?.role || req.user?.tipo || 'unknown'), membership.rows[0].unit_id,
+         JSON.stringify({ previousUnit: previousUnit || null, activeUnit: membership.rows[0].unit_id })]
+      );
       await sessions.touch(token, req.user);
       return res.json({ activeUnit: membership.rows[0] });
     } catch (error) {

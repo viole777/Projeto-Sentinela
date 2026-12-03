@@ -108,6 +108,26 @@ function createUnitRouter({ requireAuth, requirePermission, getPool, usingPostgr
     }
   });
 
+  router.get('/api/v1/admin/users/:userId/units', requirePermission('units.read'), async (req, res) => {
+    if (!usingPostgres()) return databaseUnavailable(res);
+    const userId = Number(req.params.userId);
+    if (!Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({ erro: 'Usuário inválido.' });
+    try {
+      const result = await getPool().query(
+        `SELECT m.unit_id, i.name, m.is_default, m.active
+           FROM user_unit_memberships m
+           JOIN institutional_units i ON i.unit_id=m.unit_id
+          WHERE m.user_id=$1 AND m.active=TRUE AND i.active=TRUE
+          ORDER BY m.is_default DESC, i.name`,
+        [userId]
+      );
+      return res.json({ items: result.rows });
+    } catch (error) {
+      console.error('[unit-directory] user memberships failed', { code: error?.code || 'UNKNOWN' });
+      return databaseUnavailable(res);
+    }
+  });
+
   router.put('/api/v1/admin/users/:userId/units', requirePermission('units.write'), async (req, res) => {
     if (!usingPostgres()) return databaseUnavailable(res);
     const userId = Number(req.params.userId);

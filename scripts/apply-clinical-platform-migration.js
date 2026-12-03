@@ -53,9 +53,9 @@ async function main() {
       throw error;
     }
     const result = await pool.query(
-      "SELECT to_regclass('public.clinical_records') AS clinical_records, to_regclass('public.clinical_audit_events') AS clinical_audit_events, to_regclass('public.purchase_requests') AS purchase_requests, to_regclass('public.professional_shifts') AS professional_shifts, to_regclass('public.billing_denials') AS billing_denials, EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='billing_batches' AND column_name='validation_summary') AS billing_validation_columns"
+      "SELECT to_regclass('public.clinical_records') AS clinical_records, to_regclass('public.clinical_audit_events') AS clinical_audit_events, to_regclass('public.purchase_requests') AS purchase_requests, to_regclass('public.professional_shifts') AS professional_shifts, to_regclass('public.billing_denials') AS billing_denials, to_regclass('public.external_integration_registry') AS external_integration_registry, EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='billing_batches' AND column_name='validation_summary') AS billing_validation_columns"
     );
-    if (!result.rows[0]?.clinical_records || !result.rows[0]?.clinical_audit_events || !result.rows[0]?.purchase_requests || !result.rows[0]?.professional_shifts || !result.rows[0]?.billing_denials || !result.rows[0]?.billing_validation_columns) {
+    if (!result.rows[0]?.clinical_records || !result.rows[0]?.clinical_audit_events || !result.rows[0]?.purchase_requests || !result.rows[0]?.professional_shifts || !result.rows[0]?.billing_denials || !result.rows[0]?.external_integration_registry || !result.rows[0]?.billing_validation_columns) {
       throw new Error('Clinical platform migration verification failed');
     }
     process.stdout.write('Clinical platform migrations applied and verified.\\n');

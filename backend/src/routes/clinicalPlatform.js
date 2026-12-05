@@ -93,9 +93,9 @@ function validateProfessionalShiftPayload(input={}) {
 }
 function createClinicalPlatformRouter({requirePermission,getPool,usingPostgres}){
  const router=express.Router();
- const unitOf=req=>String(req.user?.unit||req.user?.unidade||req.user?.setor||'').trim();
+ const unitOf=req=>String(req.user?.unit||req.user?.unidade||'').trim();
  const actorOf=req=>({username:String(req.user?.usuario||req.user?.username||'unknown'),role:String(req.user?.role||req.user?.tipo||'unknown'),unit:unitOf(req)});
- function ensureUnit(req,res){if(!unitOf(req)){res.status(403).json({erro:'Conta sem unidade vinculada. Vincule a conta a uma unidade antes de acessar dados clínicos.',codigo:'UNIT_SCOPE_REQUIRED'});return false;}return true;}
+ function ensureUnit(req,res){if(!unitOf(req)){res.status(409).json({codigo:'UNIT_CONTEXT_REQUIRED'});return false;}return true;}
  function unavailable(res){return res.status(503).json({erro:'A plataforma clínica exige PostgreSQL e a migração 20261112_clinical_platform.sql.',codigo:'CLINICAL_PLATFORM_SCHEMA_UNAVAILABLE'});}
  async function audit(req,client,action,type,id,cpf,metadata={}){
   const a=actorOf(req), auditUnit=a.unit||'platform', hash=cpf?crypto.createHash('sha256').update(String(cpf)).digest('hex'):null;
@@ -140,8 +140,16 @@ function createClinicalPlatformRouter({requirePermission,getPool,usingPostgres})
  });
  router.get('/api/v1/integrations/status',requirePermission('integration.manage'),async(req,res,next)=>{
   if(!usingPostgres())return unavailable(res);
-  try{const r=await getPool().query('SELECT provider,enabled,endpoint_configured,credentials_configured,homologated,last_verified_at FROM external_integration_registry ORDER BY provider');return res.json({integrations:r.rows});}
-  catch(e){return next(e);}
+  try{
+   const pool=getPool();
+   const schema=await pool.query("SELECT to_regclass('public.external_integration_registry') AS registry");
+   if(!schema.rows[0]?.registry)return res.status(503).json({erro:'Registro de integrações não encontrado. Execute npm run db:migrate:clinical no ambiente conectado ao PostgreSQL.',codigo:'INTEGRATION_REGISTRY_MIGRATION_REQUIRED'});
+   const r=await pool.query('SELECT provider,enabled,endpoint_configured,credentials_configured,homologated,last_verified_at FROM external_integration_registry ORDER BY provider');
+   return res.json({integrations:r.rows});
+  }catch(e){
+   console.error('[clinical-platform] integration status unavailable', {code:e?.code||'UNKNOWN',name:e?.name||'Error'});
+   return res.status(503).json({erro:'Não foi possível consultar o registro de integrações no PostgreSQL. Verifique a conexão Neon e aplique as migrações clínicas.',codigo:'INTEGRATION_STATUS_UNAVAILABLE',requestId:req.get('x-request-id')||null});
+  }
  });
  router.get('/api/v1/patient-identities',requirePermission('patients.identity.read'),async(req,res,next)=>{
   if(!ensureUnit(req,res))return;if(!usingPostgres())return unavailable(res);
@@ -774,6 +782,15 @@ router.post('/api/v1/purchase-requests/:id/decision',requirePermission('purchasi
   await audit(req,client,'update','purchase_request',id,null,{decision,reason:reason||null});
   await client.query('COMMIT');return res.json({item:r.rows[0]});
  }catch(e){await client.query('ROLLBACK').catch(()=>{});return next(e);}finally{client.release();}
+});
+router.get('/api/v1/admin/users',requirePermission('professionals.read'),async(req,res,next)=>{
+ if(!usingPostgres())return unavailable(res);
+ const client=await getPool().connect();
+ try{
+  const result=await client.query("SELECT u.id,u.name,u.username,u.email,COALESCE(NULLIF(u.role,''),r.name) AS role,u.unit,u.active,u.created_at FROM users u LEFT JOIN roles r ON r.id=u.role_id ORDER BY u.name NULLS LAST,u.username LIMIT 500");
+  await audit(req,client,'read','user_directory',null,null,{count:result.rowCount});
+  return res.json({items:result.rows,source:'PostgreSQL'});
+ }catch(e){return next(e);}finally{client.release();}
 });
 router.get('/api/v1/professional-registry',requirePermission('professionals.read'),async(req,res,next)=>{
  if(!ensureUnit(req,res))return;if(!usingPostgres())return unavailable(res);

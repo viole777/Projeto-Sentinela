@@ -12,6 +12,7 @@ import {
 
 type NavItem = [label: string, path: string, icon: LucideIcon];
 type NavGroup = { label: string; items: NavItem[] };
+type UnitOption = { unit_id: string; name: string; is_default?: boolean };
 
 const nav: NavGroup[] = [
   { label: 'Visão geral', items: [
@@ -96,6 +97,8 @@ export function AppShell() {
   const [permissionRevision, setPermissionRevision] = useState(0);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [unitOptions, setUnitOptions] = useState<UnitOption[]>([]);
+  const [activeUnit, setActiveUnit] = useState('');
   const [openGroups, setOpenGroups] = useState<string[]>(['Visão geral','Fluxo do paciente','Assistência clínica','Qualidade e segurança']);
   const [dark, setDark] = useState(() => {
     const savedTheme = localStorage.getItem('sentinela-theme');
@@ -117,11 +120,32 @@ export function AppShell() {
         }
         return response.json();
       })
-      .then(me => {
+      .then(async me => {
         if (!active) return;
         sessionStorage.setItem('sentinelaRole', String(me.role || me.tipo || ''));
         sessionStorage.setItem('sentinelaPermissions', JSON.stringify(Array.isArray(me.permissions) ? me.permissions : []));
         sessionStorage.setItem('sentinelaNome', String(me.nome || me.usuario || ''));
+        const unitResponse = await fetch('/api/v1/units/available', { credentials: 'include', headers: { Accept: 'application/json' } }).catch(() => null);
+        const unitPayload = unitResponse?.ok ? await unitResponse.json().catch(() => ({ items: [] })) : { items: [] };
+        const availableUnits: UnitOption[] = Array.isArray(unitPayload.items) ? unitPayload.items : [];
+        setUnitOptions(availableUnits);
+        const selected = availableUnits.find(unit => unit.unit_id === String(me.unit || ''))
+          || availableUnits.find(unit => unit.is_default)
+          || (availableUnits.length === 1 ? availableUnits[0] : null);
+        if (selected) {
+          if (selected.unit_id !== String(me.unit || '')) {
+            await fetch('/api/v1/units/active', {
+              method: 'POST', credentials: 'include',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ unitId: selected.unit_id })
+            }).catch(() => null);
+          }
+          setActiveUnit(selected.unit_id);
+          sessionStorage.setItem('sentinelaUnit', selected.unit_id);
+        } else {
+          setActiveUnit('');
+          sessionStorage.removeItem('sentinelaUnit');
+        }
         setPermissionRevision(value => value + 1);
         setAuthReady(true);
       })
@@ -130,6 +154,7 @@ export function AppShell() {
         sessionStorage.removeItem('sentinelaPermissions');
         sessionStorage.removeItem('sentinelaRole');
         sessionStorage.removeItem('sentinelaNome');
+        sessionStorage.removeItem('sentinelaUnit');
         const status = (error as Error & { status?: number })?.status;
         setAuthError(status === 503
           ? 'O serviço de autenticação ou permissões está indisponível. Tente novamente em instantes.'
@@ -156,6 +181,23 @@ export function AppShell() {
     localStorage.setItem('sentinela-theme', next ? 'dark' : 'light');
   }
 
+  async function changeUnit(unitId: string) {
+    if (!unitId || unitId === activeUnit) return;
+    try {
+      const response = await fetch('/api/v1/units/active', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ unitId })
+      });
+      if (!response.ok) return;
+      setActiveUnit(unitId);
+      sessionStorage.setItem('sentinelaUnit', unitId);
+      window.location.reload();
+    } catch {
+      // Mantém o contexto atual; a API continua validando o vínculo no servidor.
+    }
+  }
+
   async function logout() {
     setAuthError('');
     try {
@@ -168,6 +210,7 @@ export function AppShell() {
       sessionStorage.removeItem('sentinelaPermissions');
       sessionStorage.removeItem('sentinelaRole');
       sessionStorage.removeItem('sentinelaNome');
+      sessionStorage.removeItem('sentinelaUnit');
       navigate('/login', { replace: true });
     } catch {
       setAuthError('Não foi possível encerrar a sessão com segurança. Verifique a conexão e tente novamente.');
@@ -219,6 +262,13 @@ export function AppShell() {
         <button className="sent-icon-button sent-mobile-menu" aria-label="Abrir menu" onClick={() => setMobileOpen(true)}><Menu size={21}/></button>
         <div className="sent-topbar-context"><span className="sent-context-kicker">SENTINELA / OPERAÇÕES</span><strong>{activeLabel}</strong></div>
         <div className="sent-topbar-actions">
+          {unitOptions.length > 0 && <label className="flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} aria-label="Unidade de trabalho">
+            <Building2 size={15}/>
+            <select className="max-w-28 bg-transparent outline-none sm:max-w-40" aria-label="Selecionar unidade de trabalho" value={activeUnit} onChange={event => void changeUnit(event.target.value)}>
+              {!activeUnit && <option value="">Selecionar unidade</option>}
+              {unitOptions.map(unit => <option key={unit.unit_id} value={unit.unit_id}>{unit.name}</option>)}
+            </select>
+          </label>}
           {canAccessPermission(PERMISSION_BY_PATH['/app/notificacoes']) && <button className="sent-icon-button sent-notification" aria-label="Notificações" onClick={() => navigate('/app/notificacoes')}><Bell size={19}/><i/></button>}
           <button className="sent-icon-button" onClick={toggleDark} aria-label={dark ? 'Ativar tema claro' : 'Ativar tema escuro'}>{dark ? <Sun size={19}/> : <Moon size={19}/>}</button>
           <div className="sent-user-chip"><span className="sent-user-avatar">{(sessionStorage.getItem('sentinelaNome') || 'P').trim().charAt(0).toUpperCase()}</span><div><strong>{sessionStorage.getItem('sentinelaNome') || 'Profissional'}</strong><small>{(sessionStorage.getItem('sentinelaRole') || '').toLowerCase() === 'admin' ? 'Administrador' : 'Acesso profissional'}</small></div></div>

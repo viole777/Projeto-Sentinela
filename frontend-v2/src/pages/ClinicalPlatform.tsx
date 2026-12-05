@@ -49,7 +49,7 @@ export function ClinicalPlatformPage(){
  const current=visible.find(m=>m.key===selected)||visible[0];
  const canWrite=!!current&&permissions.has(current.write);
  const load=useCallback(async()=>{
-  if(!current)return;setLoading(true);setError('');
+  if(!current)return;if(!sessionStorage.getItem('sentinelaUnit')){setRows([]);setLoading(false);return;}setLoading(true);setError('');
   try{const r=await fetch('/api/v1/'+current.key,{credentials:'include',headers:{Accept:'application/json'}});const b=await r.json().catch(()=>({}));
    if(!r.ok)throw new Error(String(b.erro||'Não foi possível carregar o módulo.'));
    setRows(Array.isArray(b.items)?b.items:[]);
@@ -69,7 +69,7 @@ export function ClinicalPlatformPage(){
   finally{setSaving(false);}
  }
  async function searchPatient(e:FormEvent){
-  e.preventDefault();setPatientResult('');setSummaryResult('');
+  e.preventDefault();setPatientResult('');setSummaryResult('');if(!sessionStorage.getItem('sentinelaUnit'))return;
   try{
    const r=await fetch('/api/v1/patient-identities?identifier='+encodeURIComponent(patientLookup),{credentials:'include',headers:{Accept:'application/json'}});
    const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.erro||'Busca indisponível.');

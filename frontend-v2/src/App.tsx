@@ -6,6 +6,7 @@ import { Dashboard } from './pages/Dashboard';
 import { AdvancedModulePage } from './pages/AdvancedModules';
 import { SentinelaAiPage } from './pages/SentinelaAi';
 import { ClinicalPlatformPage } from './pages/ClinicalPlatform';
+import { InstitutionalAdminPage } from './pages/InstitutionalAdmin';
 import { ReceptionWorkspace, TriageWorkspace, ConsultationWorkspace } from './pages/OperationalWorkspaces';
 import { PERMISSION_BY_PATH, canAccessPermission } from './access';
 
@@ -32,6 +33,8 @@ export default function App() {
     <Route path="/login" element={<Login />} />
     <Route path="/primeiro-acesso" element={<Login mode="first" />} />
     <Route path="/recuperar-senha" element={<Login mode="recover" />} />
+    <Route path="/relatorios/gerencial" element={<Navigate to="/app/dashboard-gerencial" replace />} />
+    <Route path="/faturamento/dashboard" element={<Navigate to="/app/faturamento-dashboard" replace />} />
     <Route path="/app" element={<AppShell />}>
       <Route index element={<Navigate to="dashboard" replace />} />
       <Route path="dashboard" element={<Protected path="/app/dashboard"><Dashboard /></Protected>} />
@@ -42,7 +45,11 @@ export default function App() {
       <Route path="recepcao" element={<Protected path="/app/recepcao"><ReceptionWorkspace /></Protected>} />
       {advancedRoutes.map(path => {
         const routePath = `/app/${path}`;
-        const page = adminPages.has(path) ? <AdminAdvanced page={path} /> : <AdvancedModulePage page={path} />;
+        const page = path === 'unidades-setores'
+          ? <InstitutionalAdminPage mode="units" />
+          : path === 'acesso-unidade'
+            ? <InstitutionalAdminPage mode="access" />
+            : adminPages.has(path) ? <AdminAdvanced page={path} /> : <AdvancedModulePage page={path} />;
         return <Route key={path} path={path} element={<Protected path={routePath}>{page}</Protected>} />;
       })}
       <Route path="*" element={<Navigate to="/app/dashboard" replace />} />

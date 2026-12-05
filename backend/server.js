@@ -139,6 +139,10 @@ app.get(/^\/app(?:\/.*)?$/, (req, res, next) => {
     if (!hasFrontendV2) return next();
     res.sendFile(path.join(FRONTEND_V2_DIST, "index.html"));
 });
+app.get(["/relatorios/gerencial", "/faturamento/dashboard"], (req, res, next) => {
+    if (!hasFrontendV2) return next();
+    res.sendFile(path.join(FRONTEND_V2_DIST, "index.html"));
+});
 
 
 
@@ -1630,6 +1634,16 @@ app.use(require("./src/routes/clinicalPlatform").createClinicalPlatformRouter({
     requirePermission,
     getPool,
     usingPostgres
+}));
+
+// Diretório institucional: vínculo explícito de usuários, seleção da unidade ativa
+// e administração de unidades sem conceder acesso clínico implícito.
+app.use(require("./src/routes/units").createUnitRouter({
+    requireAuth,
+    requirePermission,
+    getPool,
+    usingPostgres,
+    sessions
 }));
 
 // Módulos sem API própria não recebem CRUD genérico. A interface deve usar

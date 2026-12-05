@@ -97,6 +97,12 @@ function normalizeAiPayload(content) {
 // SENTINELA AI — RACIONAMENTO DE TOKENS
 // ============================================================
 
+const DEFAULT_AI_MODEL = "gemini-3.5-flash-lite";
+
+function getAiModel(env = process.env) {
+    return String(env.AI_MODEL || DEFAULT_AI_MODEL).trim();
+}
+
 const AI_MAX_INPUT_CHARS = 12000;
 const AI_MAX_OUTPUT_TOKENS = 700;
 
@@ -399,11 +405,7 @@ async function resumoIA(
         ).trim();
 
 
-    const model =
-        String(
-            process.env.AI_MODEL ||
-            "gemini-3.6-flash"
-        ).trim();
+    const model = getAiModel();
 
 
     const localSummary =
@@ -601,8 +603,6 @@ Retorne SOMENTE JSON válido, sem Markdown ou texto fora do JSON:
 
                         ],
 
-                        temperature: 0.2,
-
                         max_tokens:
                             AI_MAX_OUTPUT_TOKENS
                     })
@@ -781,4 +781,4 @@ Retorne SOMENTE JSON válido, sem Markdown ou texto fora do JSON:
     }
 }
 
-module.exports = { resumoIA, buildLocalClinicalSummary, normalizeAiPayload, buildCompactAiContext };
+module.exports = { resumoIA, buildLocalClinicalSummary, normalizeAiPayload, buildCompactAiContext, getAiModel, DEFAULT_AI_MODEL };

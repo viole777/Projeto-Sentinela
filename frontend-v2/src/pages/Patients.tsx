@@ -114,7 +114,6 @@ function SuccessNotice({ message }: { message: string }) {
   return message ? <div role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100"><CheckCircle2 size={17} />{message}</div> : null;
 }
 
-const fieldClass = 'w-full rounded-md border bg-transparent px-3 py-2 text-sm';
 const labelClass = 'grid gap-1 text-xs font-semibold muted';
 const fieldErrorClass = 'text-xs font-normal text-red-700 dark:text-red-300';
 

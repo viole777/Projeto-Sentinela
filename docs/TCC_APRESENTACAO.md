@@ -89,7 +89,7 @@ Tempo sugerido: 15 a 20 minutos. Todas as rotas abaixo foram conferidas em `fron
 ### Passo 8 — Farmácia e dispensação (`/app/farmacia-clinica`)
 
 1. Abra **Farmácia Clínica** (`/app/farmacia-clinica`). Rotas relacionadas: `/app/movimentacao-estoque`, `/app/administracao-medicamentos`, `/app/controlados`.
-2. Mostre a visão de farmácia/estoque — **e declare na hora:** a dispensação hoje **retorna 501 (não implementada)** enquanto faltarem itens estruturados, lote, validade e baixa transacional de estoque.
+2. Mostre a visão de farmácia/estoque — **e declare na hora:** a dispensação legada hoje **retorna 400 (`USE_VERSIONED_PRESCRIPTION_DISPENSING`)**: a rota legada está bloqueada por decisão de segurança, e a dispensação versionada (lote, validade, baixa transacional) existe na API `/api/v1`, mas ainda aguarda comprovação E2E e aceite por farmacêutico.
 3. **Não** clique em "dispensar" fingindo que funciona. **Fale enquanto faz:** "A dispensação está deliberadamente bloqueada: sem lote, validade e baixa transacional, dispensar seria inseguro — o sistema prefere recusar do que dispensar errado. Isso é uma decisão de segurança, não um bug escondido."
 4. Observação de precisão: a rota é `/app/farmacia-clinica`, não `/app/farmacia`. A tabela de paridade (`docs/FRONTEND_PARITY.md`) lista `/app/farmacia` como "Mapeada", mas essa rota **não existe** em `frontend-v2/src/App.tsx` — divergência conhecida entre documento e código; vale corrigir a tabela numa próxima PR de docs.
 
@@ -120,7 +120,7 @@ Declarar, não esconder. Fontes: `docs/COMMERCIAL_READINESS_AUDIT.md`, `docs/CLI
 8. **Banco da demo e backup: procedimento existe, execução pendente.** O banco Prisma Postgres ainda não foi criado, as migrations ainda não foram aplicadas e nenhum backup foi executado nem restore testado. **Não há RPO/RTO definidos para a demo** — limitação declarada, não esquecimento (ver checklist da seção 2.1).
 9. **Render plano gratuito.** O serviço dorme após inatividade e demora para acordar; não há ambiente de staging separado, health checks/métricas/alertas plenos, alta disponibilidade nem SLA. É hospedagem adequada para demonstração, não prova de disponibilidade hospitalar.
 10. **Licença MIT no repositório com decisão pendente.** O arquivo `LICENSE` permanece como decisão jurídica pendente; a remoção foi deliberadamente adiada porque remover o arquivo não desfaz licenças já concedidas nem resolve titularidade.
-11. **Dispensação não funcional e módulos avançados parciais.** Dispensação retorna 501 (ver passo 8). Vários módulos avançados são páginas genéricas ou equivalência parcial — não apresentar como funcionais até implementação e testes.
+11. **Dispensação não funcional e módulos avançados parciais.** Dispensação legada bloqueada com 400 (ver passo 8); a versionada aguarda comprovação E2E e aceite. Vários módulos avançados são páginas genéricas ou equivalência parcial — não apresentar como funcionais até implementação e testes.
 12. **Sem enquadramento ANVISA/SBIS.** Finalidade pretendida e possível enquadramento como SaMD não foram avaliados; certificação SBIS não avaliada. Exige revisão jurídica e regulatória especializada.
 
 ---
@@ -143,7 +143,7 @@ Na demo, não tratamos dados reais — só sintéticos. Isso não é conformidad
 Não fizemos pentest formal nem SAST/DAST. A auditoria feita foi estática e documental. Não afirmamos ausência de vulnerabilidades — pelo contrário: há itens conhecidos, como a CSP com `unsafe-inline` e a revisão de BOLA/IDOR pendente. Segurança é trabalho em andamento, não um selo.
 
 **"Por que a dispensação não funciona?"**
-Por decisão de segurança. Dispensar sem itens estruturados, lote, validade e baixa transacional de estoque seria inseguro, então o backend retorna 501 em vez de dispensar errado. A funcionalidade só será liberada quando essas salvaguardas existirem.
+Por decisão de segurança. Dispensar sem itens estruturados, lote, validade e baixa transacional de estoque seria inseguro, então a rota legada retorna 400 (`USE_VERSIONED_PRESCRIPTION_DISPENSING`) em vez de dispensar errado. A dispensação versionada só será apresentada como funcional após comprovação E2E e aceite por farmacêutico.
 
 **"E se o sistema cair no meio da apresentação?"**
 O Render gratuito dorme e demora para acordar — por isso o checklist da seção 2.1 manda acordar o serviço antes e testar o roteiro. Se cair durante a apresentação, a resposta honesta é: é uma limitação conhecida do plano gratuito, sem SLA; para piloto, a hospedagem precisa ser revista. E há backup manual do banco feito antes da apresentação.

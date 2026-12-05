@@ -36,6 +36,18 @@ Base versionada: `/api/v1`.
 - Dispensação usa bloqueio transacional de lotes e FEFO; exige a decisão profissional mais recente como aprovada e respeita quantidade prescrita.
 - A matriz de papéis revoga privilégios antigos e mantém médico fora da tela/API de triagem.
 
+## Comprovação E2E da dispensação (P0-6, nível demo)
+
+`tests/dispensing-e2e.test.js` (executado por `npm test` no CI, contra PostgreSQL 16 e dados sintéticos) comprova:
+
+- FEFO: a dispensação consome primeiro o lote de validade mais próxima, mesmo criado depois do lote de validade mais distante, e registra as alocações por lote;
+- baixa transacional: o saldo dos lotes cai exatamente nas quantidades alocadas e o histórico em `GET /api/v1/dispensations` registra cada baixa;
+- quantidade prescrita respeitada: dispensações parciais acumulam até o prescrito; acima disso, `PRESCRIPTION_QUANTITY_EXCEEDED` (409) sem baixar estoque;
+- rollback: prescrição sem validação (`PRESCRIPTION_NOT_VALIDATED`), validação rejeitada, estoque válido insuficiente (`INSUFFICIENT_VALID_STOCK`), lote vencido ignorado pelo FEFO e prescrição corrigida/versionada (`PRESCRIPTION_SUPERSEDED`) não baixam nada;
+- rota legada `POST /farmacia/dispensar` continua bloqueada com 400 `USE_VERSIONED_PRESCRIPTION_DISPENSING` (403 para quem não tem permissão de dispensar).
+
+Pendente (não comprovado por estes testes): aceite/validação por farmacêutico habilitado. A decisão `approved` nos testes é exercida pelo usuário sintético `ci.medico`, com vínculo CNS/CBO de CI — comprova a mecânica da trava de validação, não validação clínica nem aceite profissional real. Antes de qualquer piloto, continua exigida a revisão clínica multidisciplinar listada abaixo.
+
 ## Limitações deliberadas — não declarar como integração concluída
 
 - CADSUS, Gov.br, ICP-Brasil, SINAN/e-SUS Notifica, SIA/SIH SUS ainda não possuem adaptadores de produção, credenciais ou homologação.

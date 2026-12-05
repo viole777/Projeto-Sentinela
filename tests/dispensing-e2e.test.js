@@ -225,7 +225,9 @@ async function main() {
   // Histórico registra as duas baixas e soma exatamente o prescrito.
   const history = await request('/api/v1/dispensations', { headers: { Cookie: pharmacistCookie } });
   assertCondition(history.response.ok && Array.isArray(history.body?.items), `Histórico de dispensações falhou: HTTP ${history.response.status}`);
-  const eventsA = history.body.items.filter(item => item?.data?.prescriptionRecordId === prescriptionA);
+  // IDs BIGINT chegam como string no JSON, mas prescriptionRecordId dentro do
+  // jsonb é número: comparar numericamente.
+  const eventsA = history.body.items.filter(item => Number(item?.data?.prescriptionRecordId) === Number(prescriptionA));
   assertCondition(eventsA.length === 2, `Histórico deveria ter 2 dispensações da prescrição ${prescriptionA}, mas tem ${eventsA.length}`);
   assertCondition(
     eventsA.reduce((sum, item) => sum + Number(item.data.quantity || 0), 0) === 10,
@@ -278,7 +280,7 @@ async function main() {
     }),
   });
   assertCondition(correction.response.status === 201, `Correção da prescrição falhou: HTTP ${correction.response.status} ${JSON.stringify(correction.body)}`);
-  assertCondition(correction.body?.item?.supersedes_id === prescriptionE, `Correção deveria referenciar a prescrição original: ${JSON.stringify(correction.body)}`);
+  assertCondition(Number(correction.body?.item?.supersedes_id) === Number(prescriptionE), `Correção deveria referenciar a prescrição original: ${JSON.stringify(correction.body)}`);
   const superseded = await dispense(pharmacistCookie, prescriptionE, 1);
   assertCondition(superseded.response.status === 409, `Dispensação de prescrição corrigida deveria ser 409: HTTP ${superseded.response.status} ${JSON.stringify(superseded.body)}`);
   assertCondition(superseded.body?.codigo === 'PRESCRIPTION_SUPERSEDED', `Dispensação de prescrição corrigida deveria retornar PRESCRIPTION_SUPERSEDED: ${JSON.stringify(superseded.body)}`);

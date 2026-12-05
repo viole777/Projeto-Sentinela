@@ -23,6 +23,7 @@ const nav: NavGroup[] = [
     ['Disponibilidade','/app/disponibilidade',CalendarDays],
   ]},
   { label: 'Fluxo do paciente', items: [
+    ['Pacientes','/app/pacientes',Users],
     ['Triagem','/app/triagem',Activity],
     ['Fila e chamada','/app/fila-chamada',BellRing],
     ['Atendimento médico','/app/consultas',Stethoscope],

@@ -497,7 +497,7 @@ async function readAllFromPostgres() {
 
   const db = ensureDBShape({
     usuarios: users.map(u => ({ id: u.id, usuario: u.username, nome: u.name, email: u.email, role: u.role_name || u.role, tipo: u.role_name || u.role, senha: u.password_hash, senhaTemporariaHash: u.temporary_password_hash || null, senhaTemporariaExpiraEm: u.temporary_password_expires_at ? new Date(u.temporary_password_expires_at).getTime() : null, setor: u.unit, theme: u.theme || 'light', mustChangePassword: u.must_change_password, resetToken: u.reset_token, resetExpires: u.reset_expires, ativo: u.active })),
-    pacientes: patients.map(p => ({ id: p.id, nome: p.name, cpf: p.cpf, tipo: p.patient_type, perfil: p.perfil || {}, status: p.status, createdAt: p.created_at, updatedAt: p.updated_at })),
+    pacientes: patients.map(p => ({ id: p.id, nome: p.name, cpf: p.cpf, tipo: p.patient_type, perfil: p.perfil || {}, status: p.status, createdAt: p.created_at, updatedAt: p.updated_at, unidade: p.unit_id || null })),
     leitos: beds.map(b => ({ id: b.code, ala: b.ala || 'CARDIOLOGIA', status: b.status === 'free' ? 'livre' : 'ocupado', pacienteCpf: b.patient_cpf, pacienteNome: b.patient_name, desde: b.occupied_since })),
     internacoes: hospitalizations.map(h => ({ id: h.id, pacienteCpf: h.patient_cpf, pacienteNome: h.patient_name, leito: h.bed_code, motivo: h.reason, medicoResponsavel: h.doctor, entradaEm: h.admitted_at, altaEm: h.discharged_at })),
     triagens: triage.map(t => ({ id: t.id, pacienteCpf: t.patient_cpf, pacienteNome: t.patient_name, ...(t.vital_signs || {}), alergia: t.allergy, risco: t.risk, status: t.status, createdAt: t.created_at, createdBy: t.created_by })),
@@ -639,13 +639,14 @@ async function syncPatients(pool, list) {
   for (const p of list) {
     if (!p.cpf) continue;
     const r = await pool.query(
-      `INSERT INTO patients (cpf, name, patient_type, perfil, status)
-       VALUES ($1,$2,$3,$4,$5)
+      `INSERT INTO patients (cpf, name, patient_type, perfil, status, unit_id)
+       VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (cpf) DO UPDATE SET
          name = EXCLUDED.name, patient_type = EXCLUDED.patient_type,
-         perfil = EXCLUDED.perfil, status = EXCLUDED.status, updated_at = NOW()
+         perfil = EXCLUDED.perfil, status = EXCLUDED.status, updated_at = NOW(),
+         unit_id = COALESCE(EXCLUDED.unit_id, patients.unit_id)
        RETURNING id`,
-      [String(p.cpf), p.nome || 'Sem nome', p.tipo || null, JSON.stringify(p.perfil || {}), p.status || 'triagem']
+      [String(p.cpf), p.nome || 'Sem nome', p.tipo || null, JSON.stringify(p.perfil || {}), p.status || 'triagem', p.unidade || null]
     );
     p.id = r.rows[0].id;
   }

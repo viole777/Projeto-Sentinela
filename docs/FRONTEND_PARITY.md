@@ -12,7 +12,7 @@ O frontend em `frontend/` está **deprecated**. Novas páginas devem existir som
 | configuracoes.html | `/app/modulos` | Equivalência parcial |
 | dashboard.html | `/app/dashboard` | Mapeada |
 | exames.html | `/app/exames-laboratoriais` | Equivalência parcial |
-| farmacia.html | `/app/farmacia` | Mapeada |
+| farmacia.html | `/app/farmacia-clinica` | Mapeada |
 | fila.html | `/app/fila-chamada` | Mapeada |
 | finalizar_atendimento.html | `/app/consultas` | Equivalência parcial |
 | index.html | `/login` | Mapeada |

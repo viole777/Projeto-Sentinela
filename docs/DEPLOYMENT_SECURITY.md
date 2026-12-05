@@ -18,6 +18,8 @@ O backend define os papéis e permissões. A interface não é uma fronteira de 
 
 ## PostgreSQL e ambiente hospedado
 
+- O provedor de Postgres escolhido é o **Prisma Postgres** (as cotas gratuitas de Neon e Supabase estão esgotadas). O backend usa o driver `pg` diretamente, sem Prisma ORM. Procedimento completo em `docs/PRISMA_POSTGRES_SETUP.md`; backup/restore mínimo da demo em `docs/STAGING_BACKUP_RESTORE.md`.
+- Banco criado com `npx create-db@latest` precisa ser reivindicado na conta Prisma em até **72 horas** — sem reivindicação, o banco é apagado pelo provedor.
 - Configure `DATABASE_URL` no painel de segredos do provedor; nunca registre seu valor no repositório.
 - Mantenha `NODE_ENV=production` no ambiente publicado.
 - Use HTTPS e confirme que o cookie de sessão está marcado como `Secure`.

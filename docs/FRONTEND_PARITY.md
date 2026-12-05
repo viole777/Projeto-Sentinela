@@ -20,8 +20,8 @@ O frontend em `frontend/` está **deprecated**. Novas páginas devem existir som
 | leitos.html | `/app/mapa-leitos` | Mapeada |
 | medicacoes.html | `/app/administracao-medicamentos` | Mapeada |
 | medico.html | `/app/consultas` | Equivalência parcial |
-| paciente.html | `/app/pacientes` | Faltando |
-| pacientes.html | `/app/pacientes` | Faltando |
+| paciente.html | `/app/pacientes` | Mapeada |
+| pacientes.html | `/app/pacientes` | Mapeada |
 | primeiro-acesso.html | `/primeiro-acesso` | Mapeada |
 | privacidade.html | `/app/lgpd-consentimentos` | Equivalência parcial |
 | profissionais.html | `/app/profissionais` | Mapeada |

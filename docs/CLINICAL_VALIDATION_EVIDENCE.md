@@ -2,6 +2,14 @@
 
 **Status: NÃO COMPROVADA para venda (2026-12-05).**
 
+> **Escopo atual (2026-12-05):** o objetivo do projeto é apresentação
+> como TCC e avaliação por clientes interessados, com demo funcional e
+> dados sintéticos — não venda como produção clínica. Neste escopo, a
+> validação formal é uma **limitação declarada**, não um bloqueador:
+> basta não afirmar validação nas apresentações. A formalização abaixo
+> só volta a ser obrigatória se o projeto for oferecido como produção
+> clínica.
+
 ## O que foi relatado
 
 - Luiz relatou em 2026-12-05 que, no lançamento da engine, seu professor

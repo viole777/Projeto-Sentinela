@@ -10,7 +10,7 @@
 4. O papel técnico `admin` não recebe acesso clínico por curinga.
 5. Se a consulta de permissões no PostgreSQL falhar, a operação é negada.
 6. Os papéis padrão são reconciliados com esta matriz na inicialização. Concessões antigas dos papéis padrão são revogadas.
-7. A matriz ainda não aplica escopo por unidade, setor, paciente ou vínculo assistencial. Esse é um bloqueador aberto.
+7. O escopo por unidade está aplicado às rotas legadas listadas na seção "Escopo por unidade nas rotas legadas". Escopo por setor, vínculo assistencial com o paciente e revisão independente BOLA/IDOR continuam pendentes (ver "Limitações declaradas").
 
 ## Papéis e responsabilidades
 
@@ -72,13 +72,46 @@ As rotas de negócio do `backend/server.js` usam permissões específicas. Rotas
 - falha fechada quando a fonte de autorização está indisponível;
 - tratamento de cookie malformado.
 
+`tests/bola-idor-scope.test.js` cobre o escopo por unidade nas rotas legadas: acesso entre unidades negado, paciente sem unidade negado, ausência de unidade ativa negada, registro órfão excluído da lista e CPF mascarado sem `patients.identity.read`.
+
+## Escopo por unidade nas rotas legadas
+
+Implementado na branch `feat/bola-idor-scope` (P0-1, parcial — ver limitações declaradas abaixo). A unidade ativa vem da sessão (`req.user.unit`, definida no login e alterável somente via `POST /api/v1/units/active`, com vínculo validado em `user_unit_memberships`). O filtro vive em `backend/src/services/legacyScope.js` e é aplicado nas rotas legadas de `backend/server.js`; a plataforma clínica versionada (`/api/v1/*`) já filtrava por unidade no PostgreSQL e não foi alterada.
+
+Comportamento (falha fechada):
+
+- Sem unidade ativa na sessão, a rota responde HTTP 409 com `codigo: UNIT_CONTEXT_REQUIRED` (mesmo código da plataforma clínica).
+- Paciente de outra unidade, ou sem unidade atribuída, é tratado como fora de escopo: listas o excluem; acesso direto responde HTTP 403 com `codigo: SCOPE_DENIED` e gera evento de auditoria `*_acesso_negado` (com `pacienteId` interno, sem CPF).
+- O paciente é a âncora de escopo: triagens, consultas, exames, internações, atendimentos, alertas e atendimentos domiciliares são filtrados pela unidade do paciente que referenciam (`pacienteCpf`). Registros órfãos (paciente inexistente) são excluídos das listas.
+- Pacientes criados via `POST /atendimento` recebem a unidade ativa (`unidade`); a unidade é preservada no espelho Postgres (`readAllFromPostgres`) e no sync (`syncPatients`, com `COALESCE` para não apagar atribuição existente). Paciente existente sem unidade recebe a unidade no primeiro contato de escrita; paciente de outra unidade não pode ser alterado por essa rota.
+- CPF minimizado por permissão: papéis com `patients.identity.read` recebem o CPF completo (o frontend legado usa o CPF como chave de fluxo entre lista → triagem → prontuário); sem essa permissão, o CPF volta mascarado (`123***.***-01`, mesmo formato de `resourceScope.js`) em `GET /pacientes`, `GET /prontuario/:cpf` e `GET /alertas`. A unidade atribuída nunca é exposta na resposta.
+
+Rotas cobertas: `GET /pacientes`, `GET /triagem`, `GET /triagens`, `GET /prontuario/:cpf`, `GET /consultas/fila`, `GET /atendimentos`, `GET /ia/resumo/:cpf`, `GET /alertas`, `GET /medicacoes`, `GET /exames`, `GET /internacoes`, `GET /atendimentos-casa`, `GET /farmacia/prescricoes`, `POST /atendimento`, `POST /triagem`, `POST /triagem/:id/encerrar`, `POST /consulta`, `POST /safety/preview`, `POST /finalizar`, `POST /exames`, `POST /exames/:id/resultado`, `POST /internacoes`, `POST /atendimento-casa`, `POST /atendimento-casa/:id/concluir`, `POST /alertas/:id/resolver`, `POST /tv/chamar`.
+
+Testes negativos em `tests/bola-idor-scope.test.js` (executado em `npm run test:unit`): acesso entre unidades negado, paciente sem unidade negado, sem unidade ativa negado (409), registro órfão excluído da lista, CPF mascarado sem `patients.identity.read` e fiação de cada rota coberta no `server.js`.
+
+### Limitações declaradas (para avaliação — TCC/demo, não produção clínica)
+
+- **Revisão independente BOLA/IDOR pendente.** Este trabalho é a correção + testes automatizados; não houve pentest nem revisão independente, e isso não deve ser afirmado.
+- **Vínculo assistencial (care team) não é exigido.** O filtro é por unidade, não por vínculo explícito com o paciente nem por setor. As tabelas `patient_resource_access` e `care_team_assignments` (ver `resourceScope.assertCareTeamAccess`) existem, mas as rotas legadas não as consultam.
+- **Rotas sem escopo:** `GET /dashboard`, `GET /relatorios`, `GET /auditoria`, `GET /leitos`, `GET /estoque`, `GET /compras/sugestao`, `GET /usuarios`, `GET /profissionais`, `GET /setores`, `GET /tv/chamada` e `GET /safety/regras` não filtram por unidade. O dashboard e os relatórios agregam totais de todas as unidades; a auditoria expõe eventos com CPF em `detalhes`.
+- **CPF completo para papéis com `patients.identity.read`.** Médico, cardiologia, enfermagem, recepção, atendimento, triagem e supervisor de cadastro recebem o CPF completo nas listas porque o frontend legado usa o CPF como chave de fluxo. A troca dessa chave pelo `id` interno do paciente é trabalho futuro.
+- **`perfil` continua na lista de pacientes.** `GET /pacientes` devolve o perfil cardiovascular completo; a minimização ali cobre o CPF e a unidade, não o perfil.
+- **Pacientes sem unidade ficam invisíveis.** Registros legados e pacientes importados por `database/migrate-json-to-postgres.js` sem `unit_id` não aparecem em nenhuma unidade até receberem atribuição (ou serem tocados por uma escrita na unidade correta, que carimba a unidade).
+- **Leito não verificado em `POST /internacoes`.** O paciente é verificado; o leito ocupado pode pertencer a outra unidade. Mesma ressalva para `GET /leitos` (sem filtro).
+- **Alertas sem paciente permanecem visíveis.** Em `GET /alertas`, alertas sem `pacienteCpf` não carregam dado de paciente e não são filtrados; em `POST /alertas/:id/resolver`, o mesmo caso não é verificado.
+- **Sem RLS no PostgreSQL.** O filtro é aplicado na aplicação, não por Row-Level Security no banco; acesso direto ao banco fora da aplicação não é restringido por estas regras.
+- **Oráculo 404/403 residual.** Em acessos por id (ex.: triagem inexistente vs. triagem de outra unidade), a ordem das verificações pode revelar a existência do registro.
+- **Usuários sem unidade ativa recebem 409.** Contas sem vínculo em `user_unit_memberships` não acessam as rotas cobertas até que um administrador atribua uma unidade (`PUT /api/v1/admin/users/:userId/units`).
+
 ## Pendências para completar autorização contextual
 
-- Escopos por unidade e setor associados ao usuário.
+- Escopo por unidade nas rotas legadas: implementado (ver seção própria). Falta aplicar às rotas restantes (`/dashboard`, `/relatorios`, `/auditoria`, `/leitos`, `/estoque` e demais listadas nas limitações declaradas).
+- Escopos por setor associados ao usuário.
 - Vínculo assistencial explícito com o paciente e validade temporal desse vínculo.
-- Filtros de linha no PostgreSQL para pacientes, triagens, prontuários, consultas, exames, internações e arquivos.
-- Minimização de campos retornados por papel e finalidade.
-- Testes negativos BOLA/IDOR para cada endpoint e tentativa entre unidades.
+- Filtros de linha no PostgreSQL para pacientes, triagens, prontuários, consultas, exames, internações e arquivos. (Parcial: a plataforma clínica versionada já filtra por unidade; as rotas legadas filtram em aplicação, sem RLS.)
+- Minimização de campos retornados por papel e finalidade. (Parcial: CPF por permissão nas rotas cobertas; `perfil` ainda integral em `GET /pacientes`.)
+- Testes negativos BOLA/IDOR para cada endpoint e tentativa entre unidades. (Parcial: cobertos os endpoints listados na seção de escopo; falta cada endpoint restante e revisão independente BOLA/IDOR.)
 - Processo de concessão, revisão periódica e revogação de permissões individuais.
 
 **Não usar dados reais de pacientes para validar a matriz.** Usar contas e registros sintéticos em ambiente isolado.

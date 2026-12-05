@@ -310,6 +310,17 @@ const audit = createAuditService({ readDB, writeDB });
 const { ensureTVShape, registrarAlerta } = createAlertService({ readDB, writeDB });
 const { safetyCheck } = require("./src/services/safetyEngine");
 const { resumoIA } = require("./src/services/aiService");
+// Escopo por unidade (BOLA/IDOR) para as rotas legadas: a unidade ativa vem
+// da sessão (req.user.unit); registros sem unidade ou de outra unidade são
+// negados (falha fechada). Ver backend/src/services/legacyScope.js.
+const {
+    requireActiveUnit,
+    denyOutOfScope,
+    patientInScope,
+    filterByPatientScope,
+    minimizeLegacyPatient,
+    maskRecordCpf
+} = require("./src/services/legacyScope");
 
 //Login por e-mail institucional (novo) com compat para usuário legado.
 // O backend identifica: usuário → cargo (role) → permissões → dashboard.
@@ -549,6 +560,8 @@ app.put("/admin/usuarios/:usuario/senha", requirePermission("users.write"), pass
 // Perfil cardiovascular estendido (item 1 da spec de cardiologia).
 app.post("/atendimento", requirePermission("appointments.write"), uploadFoto.single("foto"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
 
     const nome = String(req.body.nome || "").trim();
     const cpf = String(req.body.cpf || "").replace(/\D/g, "");
@@ -610,12 +623,18 @@ app.post("/atendimento", requirePermission("appointments.write"), uploadFoto.sin
             cpf,
             tipo,
             perfil,
+            unidade: unit,
             status: "triagem",
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
         };
         db.pacientes.push(paciente);
     } else {
+        if (paciente.unidade && String(paciente.unidade) !== unit) {
+            audit(req, "atendimento_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+            return denyOutOfScope(res);
+        }
+        if (!paciente.unidade) paciente.unidade = unit;
         paciente.nome = nome;
         paciente.tipo = tipo || paciente.tipo;
         paciente.perfil = { ...(paciente.perfil || {}), ...Object.fromEntries(Object.entries(perfil).filter(([, v]) => v !== null && v !== "")) };
@@ -644,12 +663,18 @@ app.post("/atendimento", requirePermission("appointments.write"), uploadFoto.sin
 //triagem com prioridade automatica (vincula paciente via cpf e salva pacienteId)
 app.post("/triagem", requirePermission("triage.write"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
 
     const pacienteCpf = String(req.body.pacienteCpf || "").trim();
     const paciente = db.pacientes.find(p => String(p.cpf) === pacienteCpf);
 
     if (!paciente) {
         return res.status(400).json({ erro: "Paciente não encontrado para o CPF informado" });
+    }
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "triagem_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
     }
 
     let risco = String(req.body.risco || "verde").trim().toLowerCase();
@@ -734,8 +759,10 @@ app.post("/triagem", requirePermission("triage.write"), (req, res) => {
 //triagem para medico (com dados do atendimento via CPF)
 app.get("/triagem", requirePermission("triage.read"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
 
-    const triagens = (db.triagens || []).map(t => {
+    const triagens = filterByPatientScope(db.triagens || [], db, unit).map(t => {
         const atendimento = (db.atendimentos || []).find(a => String(a.pacienteCpf) === String(t.pacienteCpf));
         return { ...t, atendimento };
     });
@@ -747,14 +774,18 @@ app.get("/triagem", requirePermission("triage.read"), (req, res) => {
 //compatibilidade (algumas telas podem chamar /triagens)
 app.get("/triagens", requirePermission("triage.read"), (req, res) => {
     const db = readDB();
-    res.json(db.triagens);
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    res.json(filterByPatientScope(db.triagens || [], db, unit));
 });
 
 // Fila clínica do médico: expõe somente os campos necessários ao atendimento.
 // A consulta não concede acesso à tela nem ao histórico completo de triagem.
 app.get("/consultas/fila", requirePermission("consultations.queue.read"), (req, res) => {
     const db = readDB();
-    const queue = (db.triagens || [])
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const queue = filterByPatientScope(db.triagens || [], db, unit)
         .filter(item => String(item.status || "").toLowerCase() === "aguardando_medico")
         .map(item => ({
             triageId: item.id,
@@ -786,8 +817,15 @@ app.post("/triagem/:id/encerrar", requirePermission("triage.close"), (req, res) 
     }
 
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const triagem = (db.triagens || []).find(t => String(t.id) === String(req.params.id));
     if (!triagem) return res.status(404).json({ erro: "Triagem não encontrada." });
+    const paciente = (db.pacientes || []).find(p => String(p.cpf) === String(triagem.pacienteCpf));
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "triagem_acesso_negado", { triagemId: triagem.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
     if (String(triagem.status || "").toLowerCase() === "encerrada") {
         return res.status(409).json({ erro: "Esta triagem já está encerrada." });
     }
@@ -815,24 +853,41 @@ app.delete("/triagem", requirePermission("triage.close"), (req, res) => {
 //tabela de atendimentos por CPF (para triagem.html)
 app.get("/atendimentos", requirePermission("appointments.read"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const cpf = String(req.query.cpf || "").trim();
+    if (cpf) {
+        const paciente = (db.pacientes || []).find(p => String(p.cpf) === cpf);
+        if (paciente && !patientInScope(paciente, unit)) {
+            audit(req, "atendimentos_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+            return denyOutOfScope(res);
+        }
+    }
     const list = cpf ? db.atendimentos.filter(a => String(a.pacienteCpf) === cpf) : db.atendimentos;
-    res.json(list);
+    res.json(filterByPatientScope(list, db, unit));
 });
 
 app.get("/atendimentos-casa", requirePermission("homecare.read"), (req, res) => {
     const db = readDB();
-    const list = (db.atendimentosCasa || []).slice().reverse();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const list = filterByPatientScope(db.atendimentosCasa || [], db, unit).slice().reverse();
     res.json(list);
 });
 
 app.post("/atendimento-casa", requirePermission("homecare.write"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const cpf = String(req.body.pacienteCpf || "").replace(/\D/g, "");
     const paciente = db.pacientes.find(p => String(p.cpf) === cpf);
 
     if (!paciente) {
         return res.status(404).json({ erro: "Paciente não encontrado para o CPF informado" });
+    }
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "atendimento_casa_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
     }
 
     const endereco = String(req.body.endereco || paciente.perfil?.endereco || "").trim() || "Endereço não informado";
@@ -863,10 +918,17 @@ app.post("/atendimento-casa", requirePermission("homecare.write"), (req, res) =>
 
 app.post("/atendimento-casa/:id/concluir", requirePermission("homecare.complete"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const registro = (db.atendimentosCasa || []).find(item => Number(item.id) === Number(req.params.id));
 
     if (!registro) {
         return res.status(404).json({ erro: "Atendimento domiciliar não encontrado" });
+    }
+    const paciente = (db.pacientes || []).find(p => String(p.cpf) === String(registro.pacienteCpf));
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "atendimento_casa_acesso_negado", { atendimentoId: registro.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
     }
 
     registro.status = "concluido";
@@ -882,6 +944,8 @@ app.post("/atendimento-casa/:id/concluir", requirePermission("homecare.complete"
 // Passa pelo Safety Engine antes de confirmar — sem diagnosticar, só aponta.
 app.post("/consulta", requirePermission("consultations.write"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
 
     const requestedTriageId = String(req.body.triageId ?? "").trim();
     let triagem = requestedTriageId
@@ -904,6 +968,10 @@ app.post("/consulta", requirePermission("consultations.write"), (req, res) => {
         if (!paciente && pacienteCpf) paciente = db.pacientes.find(p => String(p.cpf) === pacienteCpf);
     }
     if (!paciente) return res.status(400).json({ erro: "Paciente não encontrado para a consulta" });
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "consulta_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
 
     if (!triagem) {
         triagem = (db.triagens || []).slice().reverse().find(t => String(t.pacienteCpf) === String(paciente.cpf)) || null;
@@ -965,9 +1033,15 @@ app.post("/consulta", requirePermission("consultations.write"), (req, res) => {
 // prévia do Safety Engine (médico confere ANTES de confirmar a prescrição)
 app.post("/safety/preview", requirePermission("prescriptions.validate"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const cpf = String(req.body.pacienteCpf || "").trim();
     const paciente = db.pacientes.find(p => String(p.cpf) === cpf);
     if (!paciente) return res.status(400).json({ erro: "Paciente não encontrado" });
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "safety_preview_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
     const triagem = (db.triagens || []).slice().reverse().find(t => String(t.pacienteCpf) === cpf) || null;
     const achados = safetyCheck({
         paciente, triagem,
@@ -979,6 +1053,8 @@ app.post("/safety/preview", requirePermission("prescriptions.validate"), (req, r
 //finalizar atendimento (alta ou internar) e remover da triagem/painel
 app.post("/finalizar", requirePermission("consultations.finalize"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
 
     const acao = String(req.body.acao || "").trim(); // "alta" | "internar"
     const pacienteCpf = String(req.body.pacienteCpf || "").trim();
@@ -1002,6 +1078,10 @@ app.post("/finalizar", requirePermission("consultations.finalize"), (req, res) =
 
     if (!paciente) {
         return res.status(400).json({ erro: "Paciente não encontrado" });
+    }
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "finalizar_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
     }
 
     // atualiza status do paciente
@@ -1052,24 +1132,34 @@ app.post("/finalizar", requirePermission("consultations.finalize"), (req, res) =
 // prontuário integrado (paciente + triagens + consultas + atendimentos + alertas)
 app.get("/prontuario/:cpf", requirePermission("records.read"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const cpf = String(req.params.cpf || "").trim();
     const paciente = db.pacientes.find(p => String(p.cpf) === cpf);
     if (!paciente) return res.status(404).json({ erro: "Paciente não encontrado" });
-    const triagens = (db.triagens || []).filter(t => String(t.pacienteCpf) === cpf);
-    const consultas = (db.consultas || []).filter(c => String(c.pacienteCpf) === cpf);
-    const atendimentos = (db.atendimentos || []).filter(a => String(a.pacienteCpf) === cpf);
-    const alertas = (db.alertas || []).filter(a => String(a.pacienteCpf) === cpf);
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "prontuario_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
+    const permissions = req.user?.permissions || [];
+    const triagens = (db.triagens || []).filter(t => String(t.pacienteCpf) === cpf).map(item => maskRecordCpf(item, permissions));
+    const consultas = (db.consultas || []).filter(c => String(c.pacienteCpf) === cpf).map(item => maskRecordCpf(item, permissions));
+    const atendimentos = (db.atendimentos || []).filter(a => String(a.pacienteCpf) === cpf).map(item => maskRecordCpf(item, permissions));
+    const alertas = (db.alertas || []).filter(a => String(a.pacienteCpf) === cpf).map(item => maskRecordCpf(item, permissions));
     audit(req, "prontuario_visualizado", { pacienteCpf: cpf });
-    res.json({ paciente, triagens, consultas, atendimentos, alertas });
+    res.json({ paciente: minimizeLegacyPatient(paciente, permissions), triagens, consultas, atendimentos, alertas });
 });
 
 // lista de pacientes (para fila / emergência / busca)
 app.get("/pacientes", requirePermission("patients.read"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const permissions = req.user?.permissions || [];
     const q = String(req.query.q || "").toLowerCase();
-    let list = db.pacientes || [];
+    let list = (db.pacientes || []).filter(p => patientInScope(p, unit));
     if (q) list = list.filter(p => String(p.nome || "").toLowerCase().includes(q) || String(p.cpf || "").includes(q));
-    res.json(list.slice(-100).reverse());
+    res.json(list.slice(-100).reverse().map(p => minimizeLegacyPatient(p, permissions)));
 });
 
 // ── IA assistente: resumo do prontuário + possíveis inconsistências ──
@@ -1080,9 +1170,15 @@ app.get("/ia/resumo/:cpf", requirePermission("ai.read"), async (req, res) => {
     if (!/^\d{11}$/.test(cpf)) {
         return res.status(400).json({ erro: "Informe um CPF válido com 11 dígitos." });
     }
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const normalizeCpf = value => String(value || "").replace(/\D/g, "");
     const paciente = (db.pacientes || []).find(p => normalizeCpf(p.cpf) === cpf);
     if (!paciente) return res.status(404).json({ erro: "Paciente não encontrado" });
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "ia_resumo_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
     const triagens = (db.triagens || []).filter(t => normalizeCpf(t.pacienteCpf) === cpf);
     const consultas = (db.consultas || []).filter(c => normalizeCpf(c.pacienteCpf) === cpf);
     const atendimentos = (db.atendimentos || []).filter(a => normalizeCpf(a.pacienteCpf) === cpf);
@@ -1099,18 +1195,30 @@ app.get("/ia/resumo/:cpf", requirePermission("ai.read"), async (req, res) => {
 // ── Alertas ──
 app.get("/alertas", requirePermission("alerts.read"), (req, res) => {
     const db = ensureTVShape(readDB());
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const permissions = req.user?.permissions || [];
     const nivel = String(req.query.nivel || "").toUpperCase();
     const soAbertos = String(req.query.abertos || "") === "1";
-    let list = db.alertas || [];
+    let list = filterByPatientScope(db.alertas || [], db, unit, { keepUnattributed: true });
     if (nivel) list = list.filter(a => String(a.nivel).toUpperCase() === nivel);
     if (soAbertos) list = list.filter(a => !a.resolvido);
-    res.json(list.slice(0, 100));
+    res.json(list.slice(0, 100).map(a => maskRecordCpf(a, permissions)));
 });
 
 app.post("/alertas/:id/resolver", requirePermission("alerts.resolve"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const a = (db.alertas || []).find(x => Number(x.id) === Number(req.params.id));
     if (!a) return res.status(404).json({ erro: "Alerta não encontrado" });
+    if (a.pacienteCpf) {
+        const paciente = (db.pacientes || []).find(p => String(p.cpf) === String(a.pacienteCpf));
+        if (!patientInScope(paciente, unit)) {
+            audit(req, "alerta_acesso_negado", { alertaId: a.id, motivo: "fora_da_unidade_ativa" });
+            return denyOutOfScope(res);
+        }
+    }
     a.resolvido = true;
     a.resolvidoPor = req.user.usuario;
     a.resolvidoEm = new Date().toISOString();
@@ -1154,9 +1262,15 @@ app.get("/tv/chamada", async (req, res) => {
 app.post("/tv/chamar", requirePermission("queue.call"), async (req, res) => {
     try {
         const db = ensureTVShape(await store.readAll());
+        const unit = requireActiveUnit(req, res);
+        if (!unit) return;
         const pacienteCpf = String(req.body.pacienteCpf || "").trim();
         const paciente = (db.pacientes || []).find(p => String(p.cpf) === pacienteCpf);
         if (!paciente) return res.status(400).json({ erro: "Paciente não encontrado" });
+        if (!patientInScope(paciente, unit)) {
+            audit(req, "tv_chamada_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+            return denyOutOfScope(res);
+        }
 
         const guiche = String(req.body.guiche || "GUICHÊ 01").trim().slice(0, 40) || "GUICHÊ 01";
         const chamada = {
@@ -1268,7 +1382,9 @@ app.get("/dashboard", requirePermission("dashboard.read"), async (req, res) => {
 //medicações (legado)
 app.get("/medicacoes", requirePermission("medications.read"), (req, res) => {
     const db = readDB();
-    res.json(db.consultas);
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    res.json(filterByPatientScope(db.consultas || [], db, unit));
 });
 
 // ── EXAMES (solicitar / pendentes / resultados) ──
@@ -1278,10 +1394,16 @@ app.get("/exames/tipos", requirePermission("exams.read"), (req, res) => res.json
 
 app.post("/exames", requirePermission("exams.write"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const normalizeCpf = value => String(value || "").replace(/\D/g, "");
     const cpf = normalizeCpf(req.body.pacienteCpf);
     const paciente = db.pacientes.find(p => normalizeCpf(p.cpf) === cpf);
     if (!paciente) return res.status(400).json({ erro: "Paciente não encontrado" });
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "exame_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
     const tipo = String(req.body.tipo || "").trim();
     if (!TIPOS_EXAME.includes(tipo)) return res.status(400).json({ erro: "Tipo de exame inválido" });
     const exame = {
@@ -1299,8 +1421,10 @@ app.post("/exames", requirePermission("exams.write"), (req, res) => {
 
 app.get("/exames", requirePermission("exams.read"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const { status, cpf } = req.query;
-    let list = db.exames || [];
+    let list = filterByPatientScope(db.exames || [], db, unit);
     if (status) list = list.filter(e => e.status === status);
     if (cpf) list = list.filter(e => String(e.pacienteCpf) === String(cpf));
     res.json(list.slice(-100).reverse());
@@ -1308,8 +1432,15 @@ app.get("/exames", requirePermission("exams.read"), (req, res) => {
 
 app.post("/exames/:id/resultado", requirePermission("exams.results.write"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const exame = (db.exames || []).find(e => Number(e.id) === Number(req.params.id));
     if (!exame) return res.status(404).json({ erro: "Exame não encontrado" });
+    const paciente = (db.pacientes || []).find(p => String(p.cpf) === String(exame.pacienteCpf));
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "exame_acesso_negado", { exameId: exame.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
     exame.resultado = {
         texto: String(req.body.texto || "").slice(0, 2000),
         fracaoEjecao: req.body.fracaoEjecao ?? null,
@@ -1324,9 +1455,12 @@ app.post("/exames/:id/resultado", requirePermission("exams.results.write"), (req
 // ── FARMÁCIA + ESTOQUE ──
 app.get("/farmacia/prescricoes", requirePermission("prescriptions.read"), (req, res) => {
     const db = readDB();
-    const pendentes = (db.consultas || []).filter(c => c.medicacao && !c.dispensado);
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const permissions = req.user?.permissions || [];
+    const pendentes = filterByPatientScope(db.consultas || [], db, unit).filter(c => c.medicacao && !c.dispensado);
     res.json(pendentes.slice(-100).reverse().map(c => ({
-        consultaId: c.id, pacienteCpf: c.pacienteCpf, pacienteNome: c.pacienteNome,
+        consultaId: c.id, pacienteCpf: maskRecordCpf(c, permissions).pacienteCpf, pacienteNome: c.pacienteNome,
         medicacao: c.medicacao, diagnostico: c.diagnostico,
         safety: c.safety || [], criadaEm: c.createdAt
     })));
@@ -1383,7 +1517,9 @@ app.get("/leitos", requirePermission("beds.read"), (req, res) => {
 
 app.get("/internacoes", requirePermission("hospitalizations.read"), (req, res) => {
     const db = readDB();
-    const records = Array.isArray(db.internacoes) ? db.internacoes : [];
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const records = filterByPatientScope(Array.isArray(db.internacoes) ? db.internacoes : [], db, unit);
     res.json(records.slice(-200).reverse().map(item => ({
         id: item.id,
         pacienteNome: item.pacienteNome || "Paciente",
@@ -1398,12 +1534,18 @@ app.get("/internacoes", requirePermission("hospitalizations.read"), (req, res) =
 
 app.post("/internacoes", requirePermission("hospitalizations.write"), (req, res) => {
     const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
     const normalizeCpf = value => String(value || "").replace(/\D/g, "");
     const cpf = normalizeCpf(req.body.pacienteCpf);
     const leitoId = String(req.body.leito || "").trim();
     const paciente = db.pacientes.find(p => normalizeCpf(p.cpf) === cpf);
     const leito = (db.leitos || []).find(l => String(l.id) === leitoId);
     if (!paciente) return res.status(400).json({ erro: "Paciente não encontrado" });
+    if (!patientInScope(paciente, unit)) {
+        audit(req, "internacao_acesso_negado", { pacienteId: paciente.id, motivo: "fora_da_unidade_ativa" });
+        return denyOutOfScope(res);
+    }
     if (!leito) return res.status(400).json({ erro: "Leito não encontrado" });
     if (leito.status !== "livre") return res.status(409).json({ erro: "Leito ocupado" });
     leito.status = "ocupado";

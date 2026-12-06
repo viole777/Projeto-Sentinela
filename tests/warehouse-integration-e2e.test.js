@@ -347,18 +347,20 @@ async function main() {
   await assertMedicationLots(pharmacistCookie, { [medEarly]: 0, [medLate]: 2 }, 'baixa da segunda parcial (medicamentos)');
   await assertWarehouseLots(pharmacistCookie, itemId, { [whEarly]: 0, [whLate]: 2 }, 'baixa da segunda parcial (almoxarifado)');
 
-  // Movimentações do almoxarifado registram as duas baixas vinculadas.
+  // Movimentações do almoxarifado registram as baixas vinculadas, uma por
+  // lote consumido (issueFefo): a 1ª dispensação saiu de 1 lote (4 un.) e
+  // a 2ª cruzou 2 lotes (2 + 4 un.), totalizando 3 movimentos de saída.
   const movements = await request(`/api/v1/warehouse-movements?itemId=${itemId}&type=issue`, { headers: { Cookie: pharmacistCookie } });
   assertCondition(movements.response.ok && Array.isArray(movements.body?.items), `Histórico de movimentações falhou: HTTP ${movements.response.status}`);
-  assertCondition(movements.body.items.length === 2, `Histórico deveria ter 2 saídas do item vinculado, mas tem ${movements.body.items.length}`);
+  assertCondition(movements.body.items.length === 3, `Histórico deveria ter 3 saídas do item vinculado (1 por lote consumido), mas tem ${movements.body.items.length}`);
   for (const entry of movements.body.items) {
     assertCondition(Number(entry.prescriptionRecordId) === Number(prescriptionA), `Saída do almoxarifado deveria referenciar a prescrição ${prescriptionA}: ${JSON.stringify(entry)}`);
     assertCondition(Number(entry.dispensationRecordId) > 0, `Saída do almoxarifado deveria referenciar a dispensação: ${JSON.stringify(entry)}`);
   }
   assert.deepEqual(
     movements.body.items.map((entry) => Number(entry.quantity)).sort((a, b) => a - b),
-    [4, 6],
-    'histórico de saídas deveria somar 10 unidades'
+    [2, 4, 4],
+    'histórico de saídas deveria somar 10 unidades em 3 movimentos (um por lote)'
   );
 
   // 5. Estoque do almoxarifado insuficiente: nada é baixado em nenhum dos lados.

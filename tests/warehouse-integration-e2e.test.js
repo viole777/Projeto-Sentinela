@@ -449,7 +449,6 @@ async function main() {
   assertCondition(created.body?.order?.status === 'draft', `Pedido deveria nascer como draft: ${JSON.stringify(created.body)}`);
   assertCondition(created.body?.items?.length === 2, `Pedido deveria ter 2 linhas: ${JSON.stringify(created.body)}`);
   const orderId = Number(created.body?.order?.id);
-  const line1Id = Number(created.body?.items?.[0]?.id);
   assertCondition(Number.isInteger(orderId) && orderId > 0, `Pedido criado deveria ter id válido: ${JSON.stringify(created.body)}`);
   assertCondition(Number(created.body?.items?.[0]?.receivedQuantity) === 0, 'Linha do pedido deveria nascer com receivedQuantity 0');
 

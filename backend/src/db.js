@@ -20,7 +20,7 @@ const ROLE_PERMISSIONS = {
     "professionals.read", "professionals.write",
     "roles.read", "roles.write", "permissions.read",
     "units.read", "units.write", "settings.manage", "modules.manage",
-    "safety.configure", "audit.read", "reports.read", "integration.manage", "clinical.catalogs.read", "professionals.registry.write"
+    "safety.configure", "audit.read", "reports.read", "integration.manage", "clinical.catalogs.read", "professionals.registry.write", "warehouse.read", "warehouse.write"
   ],
   cardiologist: [
     "dashboard.read", "patients.read", "patients.write", "patients.identity.read", "records.read", "records.write", "records.sign",
@@ -29,7 +29,7 @@ const ROLE_PERMISSIONS = {
     "exams.read", "exams.write", "exams.results.write",
     "prescriptions.read", "prescriptions.write", "prescriptions.validate",
     "alerts.read", "alerts.resolve", "ai.read", "audit.read", "clinical.audit.read", "reports.read", "maternal.read", "maternal.write", "chronic.read", "chronic.write", "immunizations.read", "immunizations.write", "referrals.read", "referrals.write", "notifications.write", "clinical.catalogs.read", "careplans.write",
-    "medications.read", "inventory.read", "beds.read", "hospitalizations.read", "hospitalizations.write",
+    "medications.read", "inventory.read", "warehouse.read", "beds.read", "hospitalizations.read", "hospitalizations.write",
     "homecare.read", "homecare.write", "homecare.complete", "files.read", "queue.call"
   ],
   medico: [
@@ -42,14 +42,14 @@ const ROLE_PERMISSIONS = {
     "maternal.read", "maternal.write", "chronic.read", "chronic.write",
     "immunizations.read", "immunizations.write", "referrals.read", "referrals.write",
     "notifications.write", "clinical.catalogs.read",
-    "medications.read", "inventory.read", "beds.read", "hospitalizations.read", "hospitalizations.write",
+    "medications.read", "inventory.read", "warehouse.read", "beds.read", "hospitalizations.read", "hospitalizations.write",
     "homecare.read", "homecare.write", "homecare.complete", "files.read", "queue.call"
   ],
   enfermagem: [
     "dashboard.read", "patients.read", "patients.identity.read", "appointments.read", "records.read", "records.write", "nursing.write", "careplans.write", "clinical.catalogs.read", "maternal.read", "maternal.write", "chronic.read", "chronic.write", "immunizations.read", "immunizations.write",
     "triage.read", "triage.write", "triage.close", "internacoes.read", "internacoes.write",
     "hospitalizations.read", "hospitalizations.write", "beds.manage",
-    "exams.read", "alerts.read", "beds.read", "files.read", "queue.call"
+    "exams.read", "alerts.read", "beds.read", "files.read", "queue.call", "warehouse.read"
   ],
   triagem: [
     "dashboard.read", "patients.read", "patients.identity.read", "patients.identity.write", "appointments.read",
@@ -57,7 +57,7 @@ const ROLE_PERMISSIONS = {
   ],
   farmacia: [
     "dashboard.read", "patients.read", "prescriptions.read",
-    "prescriptions.dispense", "inventory.read", "inventory.write",
+    "prescriptions.dispense", "inventory.read", "inventory.write", "warehouse.read", "warehouse.write",
     "alerts.read", "medications.read", "purchasing.read", "purchasing.write", "reports.read", "files.read", "clinical.catalogs.read"
   ],
   atendimento: [
@@ -77,8 +77,13 @@ const ROLE_PERMISSIONS = {
   ],
   direcao: [
     "dashboard.read", "reports.read", "audit.read", "clinical.audit.read", "billing.read",
-    "alerts.read", "alerts.resolve", "inventory.read",
+    "alerts.read", "alerts.resolve", "inventory.read", "warehouse.read",
     "users.read", "professionals.read", "professionals.schedule.write", "purchasing.approve", "roles.read", "units.read", "beds.manage", "billing.write", "billing.validate"
+  ],
+  // Almoxarife: gestão do almoxarifado (materiais gerais), sem acesso clínico.
+  almoxarife: [
+    "dashboard.read", "warehouse.read", "warehouse.write", "inventory.read",
+    "alerts.read", "files.read", "reports.read"
   ]
 };
 

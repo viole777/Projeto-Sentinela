@@ -67,7 +67,7 @@ Variáveis relevantes (chaves de `.env.example`, sem valores):
 
 As migrations vivem em `database/migrations/` e **devem ser aplicadas em
 ordem alfabética** (os nomes começam com a data). Na `main` atual são
-exatamente 10 arquivos — confira a lista antes de rodar; se a lista no repo
+exatamente 11 arquivos — confira a lista antes de rodar; se a lista no repo
 divergir desta, pare e revise:
 
 1. `20261112_clinical_platform.sql`
@@ -80,6 +80,7 @@ divergir desta, pare e revise:
 8. `20261123_billing_denials_reports.sql`
 9. `20261123_purchasing_professional_shifts.sql`
 10. `20261203_institutional_units.sql`
+11. `20261205_warehouse.sql` — almoxarifado (materiais gerais)
 
 No Codespace, com a `DATABASE_URL` exportada **apenas na sessão do terminal**
 (não gravada em arquivo versionado), aplique uma a uma:
@@ -96,10 +97,12 @@ done
 - Se alguma migration falhar, registre o erro exato, **não** edite o arquivo
   da migration no improviso e **não** apague o banco sem antes anotar o que
   já foi aplicado. O conserto é um novo passo, não um atalho.
-- Não existe ainda um runner automático de migrations no repo
+- Não existe ainda um runner automático de **todas** as migrations no repo
   (`npm run db:migrate` executa `database/migrate-json-to-postgres.js`, que é
   a migração legada de JSON para Postgres — **não** é o aplicador destes
-  arquivos `.sql`).
+  arquivos `.sql`). O subconjunto da plataforma clínica tem runner:
+  `npm run db:migrate:clinical` (`scripts/apply-clinical-platform-migration.js`)
+  aplica 6 arquivos, incluindo `20261205_warehouse.sql`.
 
 ## Aplicar os seeds (somente dados sintéticos)
 
@@ -153,7 +156,7 @@ não trate o ambiente como funcional.
 1. O banco não reivindicado é **apagado pelo provedor**. Não há restore
    possível desse banco — ele nunca chegou a ser reivindicado.
 2. Recomece do zero: crie um novo banco (Opção A novamente ou Opção B).
-3. Reaplique as 10 migrations na ordem e o `seeds.sql`.
+3. Reaplique as 11 migrations na ordem e o `seeds.sql`.
 4. Atualize a `DATABASE_URL` no Render com a nova URL e reinicie o serviço.
 5. Refaça toda a verificação final.
 6. Para não repetir o problema: reivindique o banco **no mesmo dia** da

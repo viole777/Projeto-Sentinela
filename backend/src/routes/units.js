@@ -2,6 +2,8 @@
 
 const express = require('express');
 
+const { createWarehouseRouter } = require('./warehouse');
+
 function createUnitRouter({ requireAuth, requirePermission, getPool, usingPostgres, sessions }) {
   const router = express.Router();
 
@@ -203,6 +205,10 @@ function createUnitRouter({ requireAuth, requirePermission, getPool, usingPostgr
       client.release();
     }
   });
+
+  // Almoxarifado (materiais gerais): montado aqui porque server.js já
+  // monta o router de unidades; as rotas usam caminhos absolutos /api/v1/warehouse-*.
+  router.use(createWarehouseRouter({ requirePermission, getPool, usingPostgres }));
 
   return router;
 }

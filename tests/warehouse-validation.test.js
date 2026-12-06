@@ -148,10 +148,15 @@ function main() {
   assert.equal(validOrder.value.items.length, 2, 'pedido válido deveria ter 2 linhas');
   assert.equal(validOrder.value.items[1].batchNumber, null, 'linha sem lote deveria ter batchNumber null');
 
-  // Pedido inválido: fornecedor curto, sem linhas, quantidade 0, data inválida.
+  // Pedido inválido: fornecedor curto, quantidade 0 e data inválida.
+  // (A validação para na primeira falha de cada linha, por isso a data
+  // inválida precisa de uma segunda linha para ser contada.)
   const badOrder = validatePurchaseOrderPayload({
     supplier: 'X',
-    items: [{ itemId: 1, quantity: 0, expiresOn: '30/06/2027' }],
+    items: [
+      { itemId: 1, quantity: 0, expiresOn: '30/06/2027' },
+      { itemId: 2, quantity: 1, expiresOn: '30/06/2027' },
+    ],
   });
   assert.equal(badOrder.ok, false, 'pedido inválido deveria falhar');
   assert.ok(badOrder.errors.length >= 3, `pedido inválido deveria ter ao menos 3 erros, tem ${badOrder.errors.length}: ${badOrder.errors.join(' | ')}`);

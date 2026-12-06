@@ -66,8 +66,8 @@ Variáveis relevantes (chaves de `.env.example`, sem valores):
 ## Aplicar as migrations (na ordem)
 
 As migrations vivem em `database/migrations/` e **devem ser aplicadas em
-ordem alfabética** (os nomes começam com a data). Na `main` atual são
-exatamente 11 arquivos — confira a lista antes de rodar; se a lista no repo
+ordem alfabética** (os nomes começam com a data). Na branch do almoxarifado
+são exatamente 14 arquivos — confira a lista antes de rodar; se a lista no repo
 divergir desta, pare e revise:
 
 1. `20261112_clinical_platform.sql`
@@ -81,6 +81,9 @@ divergir desta, pare e revise:
 9. `20261123_purchasing_professional_shifts.sql`
 10. `20261203_institutional_units.sql`
 11. `20261205_warehouse.sql` — almoxarifado (materiais gerais)
+12. `20261206_warehouse_dispensing_link.sql` — vínculo medicamento ↔ item do almoxarifado
+13. `20261206_warehouse_purchases.sql` — pedidos de compra do almoxarifado
+14. `20261206_warehouse_audit_delete_action.sql` — permite a ação `delete` em `clinical_audit_events` (a remoção de vínculo audita como `delete`)
 
 No Codespace, com a `DATABASE_URL` exportada **apenas na sessão do terminal**
 (não gravada em arquivo versionado), aplique uma a uma:
@@ -102,7 +105,8 @@ done
   a migração legada de JSON para Postgres — **não** é o aplicador destes
   arquivos `.sql`). O subconjunto da plataforma clínica tem runner:
   `npm run db:migrate:clinical` (`scripts/apply-clinical-platform-migration.js`)
-  aplica 6 arquivos, incluindo `20261205_warehouse.sql`.
+  aplica 9 arquivos, incluindo `20261205_warehouse.sql` e as três migrations
+  `20261206_warehouse_*.sql`.
 
 ## Aplicar os seeds (somente dados sintéticos)
 

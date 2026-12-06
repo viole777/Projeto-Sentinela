@@ -62,7 +62,7 @@ async function login(usuario, senha, role) {
     body: JSON.stringify({ usuario, senha }),
   });
   assertCondition(response.ok, `login de ${usuario} falhou: HTTP ${response.status} ${JSON.stringify(body)}`);
-  assertCondition(body?.usuario?.tipo === role, `login de ${usuario} deveria ter role ${role}, mas retornou ${body?.usuario?.tipo}`);
+  assertCondition(body?.role === role, `login de ${usuario} deveria ter role ${role}, mas retornou ${body?.role}`);
   return getCookieHeader(response);
 }
 

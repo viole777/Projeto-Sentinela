@@ -27,6 +27,7 @@ export const PERMISSION_BY_PATH: Record<string, string> = {
   '/app/sentinela-ai': 'ai.read',
   '/app/farmacia': 'prescriptions.read',
   '/app/farmacia-clinica': 'prescriptions.validate',
+  '/app/almoxarifado': 'warehouse.read',
   '/app/controlados': 'prescriptions.dispense',
   '/app/estoque': 'inventory.read',
   '/app/movimentacao-estoque': 'inventory.write',

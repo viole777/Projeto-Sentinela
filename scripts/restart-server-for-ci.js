@@ -3,12 +3,14 @@
 // Reinicia o servidor do Sentinela no meio do `npm test` (CI).
 //
 // Motivo: o rate limit de login (authRateLimit em backend/server.js)
-// permite 10 tentativas / 15 min por IP, em memoria. As tres suites E2E
-// fazem 12 logins a partir do mesmo runner (scripts/smoke-test.js 5 +
-// tests/dispensing-e2e.test.js 3 + tests/warehouse-e2e.test.js 4), e o
-// 11o login (ci.farmacia no warehouse) caia em HTTP 429. Reiniciar o
-// servidor entre a dispensacao e o almoxarifado limpa o contador em
-// memoria.
+// permite 10 tentativas / 15 min por IP, em memoria. As quatro suites E2E
+// fazem 15 logins a partir do mesmo runner (scripts/smoke-test.js 5 +
+// tests/dispensing-e2e.test.js 3 + tests/warehouse-e2e.test.js 4 +
+// tests/warehouse-integration-e2e.test.js 3), e o 11o login (ci.farmacia no
+// warehouse) caia em HTTP 429. Reiniciar o servidor entre a dispensacao e
+// o almoxarifado limpa o contador em memoria: 8 logins antes do restart e
+// 7 depois. Uma quinta suite E2E com logins precisa entrar depois do
+// restart (ou ganhar um segundo restart) para nao estourar o limite.
 //
 // Nada muda em producao: o limite continua 10 / 15 min e este script so
 // roda dentro do `npm test`. Se o servidor nao foi iniciado pelo CI (sem

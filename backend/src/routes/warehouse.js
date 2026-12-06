@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const { issueFefo } = require('../services/warehouseStock');
 
 // Almoxarifado — materiais gerais (não-medicamentosos) de uma unidade.
 // Domínio separado dos lotes de medicamentos (medication_lots + FEFO de
@@ -13,6 +14,20 @@ const express = require('express');
 // Montagem: createUnitRouter (backend/src/routes/units.js) monta este router
 // — server.js já monta o router de unidades; as rotas usam caminhos
 // absolutos /api/v1/warehouse-*.
+//
+// Integração com a dispensação (migration 20261206_warehouse_dispensing_link.sql):
+// um medicamento pode ser vinculado a um item do almoxarifado
+// (warehouse_item_medications, um código por unidade); quando uma prescrição
+// aprovada desse medicamento é dispensada, a mesma transação baixa o item
+// vinculado via FEFO (backend/src/services/warehouseStock.js) e registra
+// warehouse_movements com prescription_record_id/dispensation_record_id.
+// Sem vínculo, a dispensação baixa só medication_lots, como antes.
+//
+// Pedidos de compra (migration 20261206_warehouse_purchases.sql): pedido
+// com fornecedor e linhas (item + quantidade + lote), status draft →
+// ordered → received (ou cancelled); o recebimento cria os lotes e as
+// entradas em uma única transação. Não confundir com purchase_requests
+// (solicitação com aprovação, na plataforma clínica).
 
 const WAREHOUSE_CATEGORIES = Object.freeze([
   'material_medico',
@@ -36,6 +51,8 @@ const WAREHOUSE_UNITS_OF_MEASURE = Object.freeze([
 ]);
 
 const MOVEMENT_TYPES = Object.freeze(['receipt', 'issue', 'loss', 'adjustment']);
+
+const PURCHASE_ORDER_STATUSES = Object.freeze(['draft', 'ordered', 'received', 'cancelled']);
 
 const EXPIRING_SOON_DAYS = 30;
 
@@ -169,6 +186,148 @@ function validateWarehouseMovementPayload(input) {
   return { ok: errors.length === 0, errors, value };
 }
 
+function validateMedicationLinkPayload(input) {
+  const errors = [];
+  const value = {};
+  const itemId = toId(input?.itemId ?? input?.item_id);
+  if (itemId === null) {
+    errors.push('itemId inválido.');
+  } else {
+    value.itemId = itemId;
+  }
+  const medicationCode = typeof input?.medicationCode === 'string'
+    ? input.medicationCode.trim()
+    : typeof input?.medication_code === 'string' ? input.medication_code.trim() : '';
+  if (medicationCode.length < 1 || medicationCode.length > 120) {
+    errors.push('medicationCode deve ter entre 1 e 120 caracteres.');
+  } else {
+    value.medicationCode = medicationCode;
+  }
+  return { ok: errors.length === 0, errors, value };
+}
+
+function validatePurchaseOrderPayload(input) {
+  const errors = [];
+  const value = {};
+  const supplier = typeof input?.supplier === 'string' ? input.supplier.trim() : '';
+  if (supplier.length < 2 || supplier.length > 200) {
+    errors.push('supplier deve ter entre 2 e 200 caracteres.');
+  } else {
+    value.supplier = supplier;
+  }
+  const expectedDateInput = input?.expectedDate ?? input?.expected_date;
+  if (expectedDateInput !== undefined && expectedDateInput !== null && expectedDateInput !== '') {
+    const expectedDate = toDateString(expectedDateInput);
+    if (expectedDate === null) {
+      errors.push('expectedDate deve ser uma data no formato AAAA-MM-DD.');
+    } else {
+      value.expectedDate = expectedDate;
+    }
+  }
+  const notes = typeof input?.notes === 'string' ? input.notes.trim() : '';
+  if (notes.length > 2000) {
+    errors.push('notes deve ter no máximo 2000 caracteres.');
+  } else if (notes) {
+    value.notes = notes;
+  }
+  const rawItems = input?.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 100) {
+    errors.push('items deve ser uma lista com 1 a 100 linhas.');
+  } else {
+    const items = [];
+    rawItems.forEach((raw, index) => {
+      const itemId = toId(raw?.itemId ?? raw?.item_id);
+      if (itemId === null) {
+        errors.push(`items[${index}].itemId inválido.`);
+        return;
+      }
+      const quantity = toQuantity(raw?.quantity);
+      if (quantity === null || quantity <= 0) {
+        errors.push(`items[${index}].quantity deve ser um número maior que 0.`);
+        return;
+      }
+      const batchNumber = typeof raw?.batchNumber === 'string'
+        ? raw.batchNumber.trim()
+        : typeof raw?.batch_number === 'string' ? raw.batch_number.trim() : '';
+      if (batchNumber.length > 120) {
+        errors.push(`items[${index}].batchNumber deve ter no máximo 120 caracteres.`);
+        return;
+      }
+      const manufacturer = typeof raw?.manufacturer === 'string' ? raw.manufacturer.trim() : '';
+      if (manufacturer.length > 200) {
+        errors.push(`items[${index}].manufacturer deve ter no máximo 200 caracteres.`);
+        return;
+      }
+      const expiresOnInput = raw?.expiresOn ?? raw?.expires_on;
+      let expiresOn = null;
+      if (expiresOnInput !== undefined && expiresOnInput !== null && expiresOnInput !== '') {
+        expiresOn = toDateString(expiresOnInput);
+        if (expiresOn === null) {
+          errors.push(`items[${index}].expiresOn deve ser uma data no formato AAAA-MM-DD.`);
+          return;
+        }
+      }
+      items.push({
+        itemId,
+        quantity,
+        batchNumber: batchNumber || null,
+        manufacturer: manufacturer || null,
+        expiresOn,
+      });
+    });
+    value.items = items;
+  }
+  return { ok: errors.length === 0, errors, value };
+}
+
+function validatePurchaseOrderReceivePayload(input) {
+  const errors = [];
+  const value = { lines: [] };
+  const rawLines = input?.lines;
+  if (rawLines === undefined || rawLines === null) {
+    return { ok: true, errors, value };
+  }
+  if (!Array.isArray(rawLines) || rawLines.length > 100) {
+    errors.push('lines deve ser uma lista com no máximo 100 linhas.');
+    return { ok: false, errors, value };
+  }
+  rawLines.forEach((raw, index) => {
+    const lineId = toId(raw?.lineId ?? raw?.line_id);
+    if (lineId === null) {
+      errors.push(`lines[${index}].lineId inválido.`);
+      return;
+    }
+    const batchNumber = typeof raw?.batchNumber === 'string'
+      ? raw.batchNumber.trim()
+      : typeof raw?.batch_number === 'string' ? raw.batch_number.trim() : '';
+    if (batchNumber.length > 120) {
+      errors.push(`lines[${index}].batchNumber deve ter no máximo 120 caracteres.`);
+      return;
+    }
+    const manufacturer = typeof raw?.manufacturer === 'string' ? raw.manufacturer.trim() : '';
+    if (manufacturer.length > 200) {
+      errors.push(`lines[${index}].manufacturer deve ter no máximo 200 caracteres.`);
+      return;
+    }
+    const expiresOnInput = raw?.expiresOn ?? raw?.expires_on;
+    let expiresOn = null;
+    if (expiresOnInput !== undefined && expiresOnInput !== null && expiresOnInput !== '') {
+      expiresOn = toDateString(expiresOnInput);
+      if (expiresOn === null) {
+        errors.push(`lines[${index}].expiresOn deve ser uma data no formato AAAA-MM-DD.`);
+        return;
+      }
+    }
+    value.lines.push({
+      lineId,
+      batchNumber: batchNumber || null,
+      manufacturer: manufacturer || null,
+      expiresOn,
+    });
+  });
+  return { ok: errors.length === 0, errors, value };
+}
+
 function itemRow(row) {
   const item = {
     id: Number(row.id),
@@ -209,7 +368,7 @@ function lotRow(row) {
 }
 
 function movementRow(row) {
-  return {
+  const movement = {
     id: Number(row.id),
     lotId: Number(row.lot_id),
     itemId: Number(row.item_id),
@@ -221,6 +380,54 @@ function movementRow(row) {
     reason: row.reason,
     createdBy: row.created_by,
     createdByRole: row.created_by_role,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+  };
+  if (row.prescription_record_id !== undefined && row.prescription_record_id !== null) {
+    movement.prescriptionRecordId = Number(row.prescription_record_id);
+  }
+  if (row.dispensation_record_id !== undefined && row.dispensation_record_id !== null) {
+    movement.dispensationRecordId = Number(row.dispensation_record_id);
+  }
+  return movement;
+}
+
+function medicationLinkRow(row) {
+  return {
+    id: Number(row.id),
+    warehouseItemId: Number(row.warehouse_item_id),
+    itemName: row.item_name ?? null,
+    medicationCode: row.medication_code,
+    createdBy: row.created_by,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+  };
+}
+
+function purchaseOrderRow(row) {
+  return {
+    id: Number(row.id),
+    supplier: row.supplier,
+    status: row.status,
+    expectedDate: row.expected_date ? new Date(row.expected_date).toISOString().slice(0, 10) : null,
+    notes: row.notes ?? null,
+    createdBy: row.created_by,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+    receivedAt: row.received_at ? new Date(row.received_at).toISOString() : null,
+    receivedBy: row.received_by ?? null,
+  };
+}
+
+function purchaseOrderItemRow(row) {
+  return {
+    id: Number(row.id),
+    orderId: Number(row.order_id),
+    itemId: Number(row.item_id),
+    itemName: row.item_name ?? null,
+    quantity: Number(row.quantity),
+    receivedQuantity: Number(row.received_quantity),
+    batchNumber: row.batch_number ?? null,
+    manufacturer: row.manufacturer ?? null,
+    expiresOn: row.expires_on ? new Date(row.expires_on).toISOString().slice(0, 10) : null,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
   };
 }
@@ -268,6 +475,73 @@ function createWarehouseRouter({ requirePermission, getPool, usingPostgres }) {
       [itemId, unitId]
     );
     return Number(result.rows[0].balance);
+  }
+
+  async function loadPurchaseOrder(queryable, orderId, unitId) {
+    const orderResult = await queryable.query(
+      `SELECT id, supplier, status, expected_date, notes, created_by, created_at, updated_at, received_at, received_by
+         FROM warehouse_purchase_orders WHERE id = $1 AND unit_id = $2`,
+      [orderId, unitId]
+    );
+    if (orderResult.rows.length === 0) {
+      return null;
+    }
+    const itemsResult = await queryable.query(
+      `SELECT oi.id, oi.order_id, oi.item_id, i.name AS item_name, oi.quantity, oi.received_quantity,
+              oi.batch_number, oi.manufacturer, oi.expires_on, oi.created_at
+         FROM warehouse_purchase_order_items oi
+         JOIN warehouse_items i ON i.id = oi.item_id
+        WHERE oi.order_id = $1
+        ORDER BY oi.id ASC`,
+      [orderId]
+    );
+    return {
+      order: purchaseOrderRow(orderResult.rows[0]),
+      items: itemsResult.rows.map(purchaseOrderItemRow),
+    };
+  }
+
+  async function changePurchaseOrderStatus(req, res, fromStatuses, toStatus) {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const orderId = toId(req.params.id);
+    if (orderId === null) {
+      return res.status(400).json({ erro: 'purchaseOrderId inválido.', codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const unitId = unitOf(req);
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const current = await client.query(
+        'SELECT id, supplier, status FROM warehouse_purchase_orders WHERE id = $1 AND unit_id = $2 FOR UPDATE',
+        [orderId, unitId]
+      );
+      if (current.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ erro: 'Pedido de compra não encontrado nesta unidade.', codigo: 'WAREHOUSE_PURCHASE_ORDER_NOT_FOUND' });
+      }
+      if (!fromStatuses.includes(current.rows[0].status)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ erro: `Pedido de compra com status ${current.rows[0].status} não pode mudar para ${toStatus}.`, codigo: 'INVALID_PURCHASE_ORDER_TRANSITION' });
+      }
+      await client.query(
+        'UPDATE warehouse_purchase_orders SET status = $1, updated_at = NOW() WHERE id = $2',
+        [toStatus, orderId]
+      );
+      await audit(client, req, 'update', 'warehouse_purchase_order', orderId, {
+        from: current.rows[0].status,
+        status: toStatus,
+        supplier: current.rows[0].supplier,
+      });
+      await client.query('COMMIT');
+      const loaded = await loadPurchaseOrder(getPool(), orderId, unitId);
+      return res.json({ order: loaded.order, items: loaded.items });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      return res.status(500).json({ erro: 'Falha ao atualizar o pedido de compra.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    } finally {
+      client.release();
+    }
   }
 
   const ITEM_BALANCE_SELECT = `
@@ -377,7 +651,8 @@ function createWarehouseRouter({ requirePermission, getPool, usingPostgres }) {
       );
       const movements = await getPool().query(
         `SELECT m.id, m.lot_id, m.item_id, m.movement_type, m.quantity, m.delta, m.reason,
-                m.created_by, m.created_by_role, m.created_at, l.batch_number
+                m.created_by, m.created_by_role, m.created_at, l.batch_number,
+                m.prescription_record_id, m.dispensation_record_id
            FROM warehouse_movements m
            LEFT JOIN warehouse_lots l ON l.id = m.lot_id
           WHERE m.item_id = $1 AND m.unit_id = $2
@@ -517,10 +792,21 @@ function createWarehouseRouter({ requirePermission, getPool, usingPostgres }) {
       params.push(type);
       where += ` AND m.movement_type = $${params.length}`;
     }
+    const prescriptionId = toId(req.query.prescriptionId ?? req.query.prescription_id);
+    if (prescriptionId !== null) {
+      params.push(prescriptionId);
+      where += ` AND m.prescription_record_id = $${params.length}`;
+    }
+    const dispensationId = toId(req.query.dispensationId ?? req.query.dispensation_id);
+    if (dispensationId !== null) {
+      params.push(dispensationId);
+      where += ` AND m.dispensation_record_id = $${params.length}`;
+    }
     try {
       const result = await getPool().query(
         `SELECT m.id, m.lot_id, m.item_id, i.name AS item_name, l.batch_number, m.movement_type,
-                m.quantity, m.delta, m.reason, m.created_by, m.created_by_role, m.created_at
+                m.quantity, m.delta, m.reason, m.created_by, m.created_by_role, m.created_at,
+                m.prescription_record_id, m.dispensation_record_id
            FROM warehouse_movements m
            JOIN warehouse_items i ON i.id = m.item_id
            LEFT JOIN warehouse_lots l ON l.id = m.lot_id
@@ -612,31 +898,22 @@ function createWarehouseRouter({ requirePermission, getPool, usingPostgres }) {
         movement = await insertMovement(lotId, 'receipt', quantity, quantity);
         movement.batchNumber = batchNumber;
       } else if (movementType === 'issue') {
-        const lotsResult = await client.query(
-          `SELECT id, batch_number, quantity_available FROM warehouse_lots
-            WHERE item_id = $1 AND unit_id = $2 AND quantity_available > 0
-              AND (expires_on IS NULL OR expires_on >= CURRENT_DATE)
-            ORDER BY expires_on ASC NULLS LAST, id ASC
-            FOR UPDATE`,
-          [itemId, unitId]
-        );
-        const available = lotsResult.rows.reduce((sum, row) => sum + Number(row.quantity_available), 0);
-        if (available < quantity) {
-          await client.query('ROLLBACK');
-          return res.status(409).json({ erro: 'Estoque válido insuficiente para a saída (FEFO).', codigo: 'INSUFFICIENT_STOCK' });
-        }
-        let remaining = quantity;
-        for (const lot of lotsResult.rows) {
-          if (remaining <= 0) break;
-          const take = Math.min(Number(lot.quantity_available), remaining);
-          await client.query(
-            'UPDATE warehouse_lots SET quantity_available = quantity_available - $1 WHERE id = $2',
-            [take, lot.id]
-          );
-          const entry = await insertMovement(Number(lot.id), 'issue', take, -take);
-          entry.batchNumber = lot.batch_number;
-          allocations.push({ lotId: Number(lot.id), batchNumber: lot.batch_number, quantity: take });
-          remaining -= take;
+        // Baixa FEFO compartilhada com a dispensação (services/warehouseStock.js).
+        try {
+          const result = await issueFefo(client, {
+            unitId,
+            itemId,
+            quantity,
+            reason,
+            actor,
+          });
+          allocations.push(...result.allocations);
+        } catch (error) {
+          if (error?.code === 'INSUFFICIENT_STOCK') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Estoque válido insuficiente para a saída (FEFO).', codigo: 'INSUFFICIENT_STOCK' });
+          }
+          throw error;
         }
       } else if (movementType === 'loss' || movementType === 'adjustment') {
         const lotId = validation.value.lotId;
@@ -732,6 +1009,350 @@ function createWarehouseRouter({ requirePermission, getPool, usingPostgres }) {
     }
   });
 
+  // GET /api/v1/warehouse-medication-links — vínculos medicamento ↔ item.
+  router.get('/api/v1/warehouse-medication-links', requirePermission('warehouse.read'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    try {
+      const result = await getPool().query(
+        `SELECT l.id, l.warehouse_item_id, i.name AS item_name, l.medication_code, l.created_by, l.created_at
+           FROM warehouse_item_medications l
+           JOIN warehouse_items i ON i.id = l.warehouse_item_id
+          WHERE l.unit_id = $1
+          ORDER BY l.medication_code ASC`,
+        [unitOf(req)]
+      );
+      res.json({ items: result.rows.map(medicationLinkRow) });
+    } catch (error) {
+      res.status(500).json({ erro: 'Falha ao listar vínculos de medicamentos.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    }
+  });
+
+  // POST /api/v1/warehouse-medication-links — vincula um medicamento a um item.
+  router.post('/api/v1/warehouse-medication-links', requirePermission('warehouse.write'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const validation = validateMedicationLinkPayload(req.body);
+    if (!validation.ok) {
+      return res.status(400).json({ erro: validation.errors.join(' '), codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const unitId = unitOf(req);
+    const actor = actorOf(req);
+    const { itemId, medicationCode } = validation.value;
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const itemResult = await client.query(
+        'SELECT id, name FROM warehouse_items WHERE id = $1 AND unit_id = $2 AND active = TRUE',
+        [itemId, unitId]
+      );
+      if (itemResult.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ erro: 'Item do almoxarifado não encontrado nesta unidade.', codigo: 'WAREHOUSE_ITEM_NOT_FOUND' });
+      }
+      const inserted = await client.query(
+        `INSERT INTO warehouse_item_medications (unit_id, warehouse_item_id, medication_code, created_by)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, warehouse_item_id, medication_code, created_by, created_at`,
+        [unitId, itemId, medicationCode, actor.username]
+      );
+      await audit(client, req, 'create', 'warehouse_medication_link', inserted.rows[0].id, { itemId, medicationCode });
+      await client.query('COMMIT');
+      res.status(201).json({ link: medicationLinkRow({ ...inserted.rows[0], item_name: itemResult.rows[0].name }) });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (error?.code === '23505') {
+        return res.status(409).json({ erro: 'Já existe um vínculo para este medicamento ou item nesta unidade.', codigo: 'WAREHOUSE_MEDICATION_LINK_EXISTS' });
+      }
+      res.status(500).json({ erro: 'Falha ao criar o vínculo do medicamento.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    } finally {
+      client.release();
+    }
+  });
+
+  // DELETE /api/v1/warehouse-medication-links/:id — remove o vínculo.
+  router.delete('/api/v1/warehouse-medication-links/:id', requirePermission('warehouse.write'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const linkId = toId(req.params.id);
+    if (linkId === null) {
+      return res.status(400).json({ erro: 'linkId inválido.', codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const deleted = await client.query(
+        'DELETE FROM warehouse_item_medications WHERE id = $1 AND unit_id = $2 RETURNING id, medication_code',
+        [linkId, unitOf(req)]
+      );
+      if (deleted.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ erro: 'Vínculo não encontrado nesta unidade.', codigo: 'WAREHOUSE_MEDICATION_LINK_NOT_FOUND' });
+      }
+      await audit(client, req, 'delete', 'warehouse_medication_link', linkId, { medicationCode: deleted.rows[0].medication_code });
+      await client.query('COMMIT');
+      res.json({ deleted: true, id: linkId });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      res.status(500).json({ erro: 'Falha ao remover o vínculo do medicamento.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    } finally {
+      client.release();
+    }
+  });
+
+  // POST /api/v1/warehouse-purchase-orders — cria um pedido de compra (draft).
+  router.post('/api/v1/warehouse-purchase-orders', requirePermission('warehouse.write'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const validation = validatePurchaseOrderPayload(req.body);
+    if (!validation.ok) {
+      return res.status(400).json({ erro: validation.errors.join(' '), codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const unitId = unitOf(req);
+    const actor = actorOf(req);
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await client.query(
+        `INSERT INTO warehouse_purchase_orders (unit_id, supplier, status, expected_date, notes, created_by)
+         VALUES ($1, $2, 'draft', $3, $4, $5)
+         RETURNING id, supplier, status, expected_date, notes, created_by, created_at, updated_at, received_at, received_by`,
+        [unitId, validation.value.supplier, validation.value.expectedDate || null, validation.value.notes || null, actor.username]
+      );
+      const orderId = Number(inserted.rows[0].id);
+      for (const line of validation.value.items) {
+        const itemResult = await client.query(
+          'SELECT id FROM warehouse_items WHERE id = $1 AND unit_id = $2 AND active = TRUE',
+          [line.itemId, unitId]
+        );
+        if (itemResult.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ erro: 'Item do almoxarifado não encontrado nesta unidade.', codigo: 'WAREHOUSE_ITEM_NOT_FOUND' });
+        }
+        await client.query(
+          `INSERT INTO warehouse_purchase_order_items (order_id, item_id, quantity, batch_number, manufacturer, expires_on)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [orderId, line.itemId, line.quantity, line.batchNumber, line.manufacturer, line.expiresOn]
+        );
+      }
+      await audit(client, req, 'create', 'warehouse_purchase_order', orderId, {
+        supplier: validation.value.supplier,
+        lines: validation.value.items.length,
+      });
+      await client.query('COMMIT');
+      const loaded = await loadPurchaseOrder(getPool(), orderId, unitId);
+      res.status(201).json({ order: loaded.order, items: loaded.items });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      res.status(500).json({ erro: 'Falha ao criar o pedido de compra.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    } finally {
+      client.release();
+    }
+  });
+
+  // GET /api/v1/warehouse-purchase-orders — lista com filtro de status.
+  router.get('/api/v1/warehouse-purchase-orders', requirePermission('warehouse.read'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    if (status && !PURCHASE_ORDER_STATUSES.includes(status)) {
+      return res.status(400).json({ erro: 'status inválido.', codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const params = [unitOf(req)];
+    let where = 'WHERE o.unit_id = $1';
+    if (status) {
+      params.push(status);
+      where += ` AND o.status = $${params.length}`;
+    }
+    try {
+      const result = await getPool().query(
+        `SELECT o.id, o.supplier, o.status, o.expected_date, o.notes, o.created_by, o.created_at, o.updated_at, o.received_at, o.received_by
+           FROM warehouse_purchase_orders o
+          ${where}
+          ORDER BY o.created_at DESC, o.id DESC
+          LIMIT 100`,
+        params
+      );
+      const orders = result.rows.map((row) => ({ ...purchaseOrderRow(row), items: [] }));
+      if (orders.length > 0) {
+        const itemsResult = await getPool().query(
+          `SELECT oi.id, oi.order_id, oi.item_id, i.name AS item_name, oi.quantity, oi.received_quantity,
+                  oi.batch_number, oi.manufacturer, oi.expires_on, oi.created_at
+             FROM warehouse_purchase_order_items oi
+             JOIN warehouse_items i ON i.id = oi.item_id
+            WHERE oi.order_id = ANY($1::bigint[])
+            ORDER BY oi.order_id ASC, oi.id ASC`,
+          [orders.map((order) => order.id)]
+        );
+        const byOrder = new Map();
+        for (const row of itemsResult.rows) {
+          const list = byOrder.get(Number(row.order_id)) || [];
+          list.push(purchaseOrderItemRow(row));
+          byOrder.set(Number(row.order_id), list);
+        }
+        for (const order of orders) {
+          order.items = byOrder.get(order.id) || [];
+        }
+      }
+      res.json({ items: orders });
+    } catch (error) {
+      res.status(500).json({ erro: 'Falha ao listar pedidos de compra.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    }
+  });
+
+  // GET /api/v1/warehouse-purchase-orders/:id — pedido com as linhas.
+  router.get('/api/v1/warehouse-purchase-orders/:id', requirePermission('warehouse.read'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const orderId = toId(req.params.id);
+    if (orderId === null) {
+      return res.status(400).json({ erro: 'purchaseOrderId inválido.', codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    try {
+      const loaded = await loadPurchaseOrder(getPool(), orderId, unitOf(req));
+      if (!loaded) {
+        return res.status(404).json({ erro: 'Pedido de compra não encontrado nesta unidade.', codigo: 'WAREHOUSE_PURCHASE_ORDER_NOT_FOUND' });
+      }
+      res.json({ order: loaded.order, items: loaded.items });
+    } catch (error) {
+      res.status(500).json({ erro: 'Falha ao buscar o pedido de compra.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    }
+  });
+
+  // POST /api/v1/warehouse-purchase-orders/:id/order — draft → ordered.
+  router.post('/api/v1/warehouse-purchase-orders/:id/order', requirePermission('warehouse.write'), async (req, res) => {
+    await changePurchaseOrderStatus(req, res, ['draft'], 'ordered');
+  });
+
+  // POST /api/v1/warehouse-purchase-orders/:id/cancel — draft|ordered → cancelled.
+  router.post('/api/v1/warehouse-purchase-orders/:id/cancel', requirePermission('warehouse.write'), async (req, res) => {
+    await changePurchaseOrderStatus(req, res, ['draft', 'ordered'], 'cancelled');
+  });
+
+  // POST /api/v1/warehouse-purchase-orders/:id/receive — draft|ordered → received.
+  // Recebe todas as linhas nas quantidades pedidas: cria um lote por linha
+  // (ou soma ao lote existente de mesmo número) e registra uma entrada
+  // (receipt) por linha, em uma única transação. O lote pode vir do pedido
+  // ou ser informado por linha no corpo ({ lines: [{ lineId, batchNumber,
+  // manufacturer, expiresOn }] }); sem batchNumber, 400. Lote vencido na
+  // data do recebimento: 409 EXPIRED_LOT_RECEIPT e nada é criado.
+  router.post('/api/v1/warehouse-purchase-orders/:id/receive', requirePermission('warehouse.write'), async (req, res) => {
+    if (!usingPostgres()) return unavailable(res);
+    if (!ensureUnit(req, res)) return;
+    const orderId = toId(req.params.id);
+    if (orderId === null) {
+      return res.status(400).json({ erro: 'purchaseOrderId inválido.', codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const validation = validatePurchaseOrderReceivePayload(req.body);
+    if (!validation.ok) {
+      return res.status(400).json({ erro: validation.errors.join(' '), codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+    }
+    const overrides = new Map(validation.value.lines.map((line) => [line.lineId, line]));
+    const unitId = unitOf(req);
+    const actor = actorOf(req);
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const loaded = await loadPurchaseOrder(client, orderId, unitId);
+      if (!loaded) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ erro: 'Pedido de compra não encontrado nesta unidade.', codigo: 'WAREHOUSE_PURCHASE_ORDER_NOT_FOUND' });
+      }
+      const { order, items } = loaded;
+      if (order.status !== 'draft' && order.status !== 'ordered') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ erro: `Pedido de compra com status ${order.status} não pode ser recebido.`, codigo: 'INVALID_PURCHASE_ORDER_TRANSITION' });
+      }
+      for (const lineId of overrides.keys()) {
+        if (!items.some((line) => line.id === lineId)) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ erro: `Linha ${lineId} não pertence a este pedido.`, codigo: 'WAREHOUSE_PURCHASE_ORDER_LINE_NOT_FOUND' });
+        }
+      }
+      const resolved = [];
+      for (const line of items) {
+        const override = overrides.get(line.id);
+        const batchNumber = (override?.batchNumber ?? line.batchNumber ?? '').trim();
+        if (!batchNumber) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ erro: `Linha ${line.id} do pedido não tem batchNumber para o recebimento.`, codigo: 'WAREHOUSE_VALIDATION_ERROR' });
+        }
+        const expiresOn = override?.expiresOn ?? line.expiresOn ?? null;
+        if (expiresOn && expiresOn < todayString()) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ erro: 'Não é possível receber lote vencido.', codigo: 'EXPIRED_LOT_RECEIPT' });
+        }
+        resolved.push({
+          ...line,
+          batchNumber,
+          expiresOn,
+          manufacturer: override?.manufacturer ?? line.manufacturer ?? null,
+        });
+      }
+      const receivedLots = [];
+      for (const line of resolved) {
+        const itemResult = await client.query(
+          'SELECT id, name FROM warehouse_items WHERE id = $1 AND unit_id = $2 AND active = TRUE',
+          [line.itemId, unitId]
+        );
+        if (itemResult.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ erro: 'Item do almoxarifado não encontrado nesta unidade.', codigo: 'WAREHOUSE_ITEM_NOT_FOUND' });
+        }
+        const lotResult = await client.query(
+          'SELECT id, batch_number FROM warehouse_lots WHERE item_id = $1 AND batch_number = $2 AND unit_id = $3 FOR UPDATE',
+          [line.itemId, line.batchNumber, unitId]
+        );
+        let lotId;
+        if (lotResult.rows.length > 0) {
+          lotId = Number(lotResult.rows[0].id);
+          await client.query(
+            'UPDATE warehouse_lots SET quantity_available = quantity_available + $1 WHERE id = $2',
+            [line.quantity, lotId]
+          );
+        } else {
+          const created = await client.query(
+            `INSERT INTO warehouse_lots (item_id, batch_number, manufacturer, expires_on, quantity_available, unit_id)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING id`,
+            [line.itemId, line.batchNumber, line.manufacturer, line.expiresOn, line.quantity, unitId]
+          );
+          lotId = Number(created.rows[0].id);
+        }
+        await client.query(
+          `INSERT INTO warehouse_movements (lot_id, item_id, unit_id, movement_type, quantity, delta, reason, created_by, created_by_role)
+           VALUES ($1, $2, $3, 'receipt', $4, $4, $5, $6, $7)`,
+          [lotId, line.itemId, unitId, line.quantity, `Recebimento do pedido de compra #${orderId} (fornecedor ${order.supplier}).`, actor.username, actor.role]
+        );
+        await client.query(
+          'UPDATE warehouse_purchase_order_items SET received_quantity = quantity WHERE id = $1',
+          [line.id]
+        );
+        receivedLots.push({ lineId: line.id, itemId: line.itemId, lotId, batchNumber: line.batchNumber, quantity: Number(line.quantity) });
+      }
+      await client.query(
+        "UPDATE warehouse_purchase_orders SET status = 'received', received_at = NOW(), received_by = $1, updated_at = NOW() WHERE id = $2",
+        [actor.username, orderId]
+      );
+      await audit(client, req, 'update', 'warehouse_purchase_order', orderId, {
+        status: 'received',
+        supplier: order.supplier,
+        lots: receivedLots,
+      });
+      await client.query('COMMIT');
+      const refreshed = await loadPurchaseOrder(getPool(), orderId, unitId);
+      res.json({ order: refreshed.order, items: refreshed.items, lots: receivedLots });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (error?.code === '23505') {
+        return res.status(409).json({ erro: 'Lote criado por outro recebimento simultâneo; tente novamente.', codigo: 'WAREHOUSE_LOT_EXISTS' });
+      }
+      res.status(500).json({ erro: 'Falha ao receber o pedido de compra.', codigo: 'WAREHOUSE_UNAVAILABLE' });
+    } finally {
+      client.release();
+    }
+  });
+
   return router;
 }
 
@@ -739,7 +1360,11 @@ module.exports = {
   createWarehouseRouter,
   validateWarehouseItemPayload,
   validateWarehouseMovementPayload,
+  validateMedicationLinkPayload,
+  validatePurchaseOrderPayload,
+  validatePurchaseOrderReceivePayload,
   WAREHOUSE_CATEGORIES,
   WAREHOUSE_UNITS_OF_MEASURE,
   MOVEMENT_TYPES,
+  PURCHASE_ORDER_STATUSES,
 };

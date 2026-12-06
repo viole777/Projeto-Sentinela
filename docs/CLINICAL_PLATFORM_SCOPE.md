@@ -48,6 +48,10 @@ Base versionada: `/api/v1`.
 
 Pendente (não comprovado por estes testes): aceite/validação por farmacêutico habilitado. A decisão `approved` nos testes é exercida pelo usuário sintético `ci.medico`, com vínculo CNS/CBO de CI — comprova a mecânica da trava de validação, não validação clínica nem aceite profissional real. Antes de qualquer piloto, continua exigida a revisão clínica multidisciplinar listada abaixo.
 
+## Comprovação E2E da integração com o almoxarifado
+
+`tests/warehouse-integration-e2e.test.js` (executado por `npm test` no CI, depois de `tests/warehouse-e2e.test.js`) comprova que a dispensação de prescrição aprovada de medicamento vinculado baixa também o item do almoxarifado via FEFO, na mesma transação, com `warehouse_movements` vinculadas à prescrição/dispensação — e que almoxarifado insuficiente (`INSUFFICIENT_WAREHOUSE_STOCK`), lote vencido e validação rejeitada não baixam nada em nenhum dos dois estoques. Ver `docs/WAREHOUSE.md`.
+
 ## Limitações deliberadas — não declarar como integração concluída
 
 - CADSUS, Gov.br, ICP-Brasil, SINAN/e-SUS Notifica, SIA/SIH SUS ainda não possuem adaptadores de produção, credenciais ou homologação.

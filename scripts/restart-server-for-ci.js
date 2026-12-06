@@ -78,12 +78,23 @@ async function main() {
   }
 
   console.log('restart-server-for-ci: subindo servidor novamente...');
-  const logStream = fs.createWriteStream(LOG_FILE, { flags: 'w' });
-  const child = spawn(process.execPath, ['backend/server.js'], {
-    cwd: process.cwd(),
-    detached: true,
-    stdio: ['ignore', logStream, logStream],
-  });
+  // spawn() so aceita fd numerico (ou 'ignore'/'pipe'/'inherit') em
+  // stdio: um fs.WriteStream tem fd === null ate o evento 'open', e
+  // passa-lo quebra com "The argument 'stdio' is invalid" (o servidor
+  // morria parado e nunca subia de novo). Abre o log de forma sincrona
+  // e entrega o fd numerico; o filho herda a propria copia do fd, entao
+  // o pai pode (e deve) fechar a sua logo apos o spawn.
+  const logFd = fs.openSync(LOG_FILE, 'a');
+  let child;
+  try {
+    child = spawn(process.execPath, ['backend/server.js'], {
+      cwd: process.cwd(),
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+    });
+  } finally {
+    fs.closeSync(logFd);
+  }
   child.unref();
   fs.writeFileSync(PID_FILE, String(child.pid));
 

@@ -49,6 +49,7 @@ const nav: NavGroup[] = [
   ]},
   { label: 'Farmácia e suprimentos', items: [
     ['Farmácia clínica','/app/farmacia-clinica',Pill],
+    ['Almoxarifado','/app/almoxarifado',Boxes],
     ['Medicamentos controlados','/app/controlados',Pill],
     ['Movimentações','/app/movimentacao-estoque',Boxes],
     ['Validade e perdas','/app/validade-perdas',PackageSearch],

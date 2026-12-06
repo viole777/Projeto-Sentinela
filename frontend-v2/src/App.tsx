@@ -9,6 +9,7 @@ import { ClinicalPlatformPage } from './pages/ClinicalPlatform';
 import { InstitutionalAdminPage } from './pages/InstitutionalAdmin';
 import { ReceptionWorkspace, TriageWorkspace, ConsultationWorkspace } from './pages/OperationalWorkspaces';
 import { PatientsPage } from './pages/Patients';
+import { WarehousePage } from './pages/Warehouse';
 import { PERMISSION_BY_PATH, canAccessPermission } from './access';
 
 function Protected({ path, children }: { path: string; children: ReactNode }) {
@@ -45,6 +46,7 @@ export default function App() {
       <Route path="consultas" element={<Protected path="/app/consultas"><ConsultationWorkspace /></Protected>} />
       <Route path="recepcao" element={<Protected path="/app/recepcao"><ReceptionWorkspace /></Protected>} />
       <Route path="pacientes" element={<Protected path="/app/pacientes"><PatientsPage /></Protected>} />
+      <Route path="almoxarifado" element={<Protected path="/app/almoxarifado"><WarehousePage /></Protected>} />
       {advancedRoutes.map(path => {
         const routePath = `/app/${path}`;
         const page = path === 'unidades-setores'

@@ -166,6 +166,11 @@ assert.match(routerSource,/BILLING_BATCH_VALIDATION_FAILED/,'structural billing 
 assert.match(routerSource,/BILLING_RECORD_ALREADY_ASSIGNED/,'a billing record cannot be included in multiple active batches');
 assert.match(billingWorkflowMigration,/ADD COLUMN IF NOT EXISTS validation_summary/,'batch validation summary must be persisted');
 assert.ok(billingWorkflowMigration.includes("'validate','reject'"),'audit schema must accept dedicated validation and rejection actions');
+
+const auditDeleteMigration = require('node:fs').readFileSync(require('node:path').join(__dirname,'../database/migrations/20261206_warehouse_audit_delete_action.sql'),'utf8');
+assert.ok(auditDeleteMigration.includes("'delete'"),'audit schema must accept the warehouse link-removal delete action');
+assert.ok(auditDeleteMigration.includes("'validate','reject'"),'the last audit CHECK rewrite must keep the billing validate/reject actions (regression: CI run 47653650628)');
+assert.ok(migrationRunner.includes('20261206_warehouse_audit_delete_action.sql'),'audit delete migration must run in CI and deployment migration flow');
 assert.ok(billingWorkflowMigration.includes("billing.validate"),'billing validation requires an explicit permission');
 assert.ok(migrationRunner.includes('20261123_billing_batch_validation.sql'),'batch validation migration must run in CI and deployment migration flow');
 

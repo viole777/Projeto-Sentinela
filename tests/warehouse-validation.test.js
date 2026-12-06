@@ -7,6 +7,9 @@ const assert = require('node:assert/strict');
 const {
   validateWarehouseItemPayload,
   validateWarehouseMovementPayload,
+  validateMedicationLinkPayload,
+  validatePurchaseOrderPayload,
+  validatePurchaseOrderReceivePayload,
 } = require('../backend/src/routes/warehouse');
 
 function main() {
@@ -121,6 +124,59 @@ function main() {
     reason: 'ok',
   });
   assert.equal(shortReason.ok, false, 'motivo com menos de 3 caracteres deveria falhar');
+
+  // Vínculo medicamento ↔ item: código obrigatório, item válido.
+  const validLink = validateMedicationLinkPayload({ itemId: 1, medicationCode: 'CI-INT-0001' });
+  assert.equal(validLink.ok, true, `vínculo válido deveria passar: ${JSON.stringify(validLink.errors)}`);
+  assert.equal(validLink.value.medicationCode, 'CI-INT-0001');
+
+  const badLink = validateMedicationLinkPayload({ itemId: 0, medicationCode: '' });
+  assert.equal(badLink.ok, false, 'vínculo inválido deveria falhar');
+  assert.equal(badLink.errors.length, 2, `vínculo inválido deveria ter 2 erros, tem ${badLink.errors.length}`);
+
+  // Pedido de compra válido: fornecedor, linhas com lote opcional.
+  const validOrder = validatePurchaseOrderPayload({
+    supplier: 'Distribuidora Sintética',
+    expectedDate: '2026-12-20',
+    notes: 'Compra de reposição.',
+    items: [
+      { itemId: 1, quantity: 10, batchNumber: 'LUV-2026-001', expiresOn: '2027-06-30' },
+      { itemId: 2, quantity: 5 },
+    ],
+  });
+  assert.equal(validOrder.ok, true, `pedido válido deveria passar: ${JSON.stringify(validOrder.errors)}`);
+  assert.equal(validOrder.value.items.length, 2, 'pedido válido deveria ter 2 linhas');
+  assert.equal(validOrder.value.items[1].batchNumber, null, 'linha sem lote deveria ter batchNumber null');
+
+  // Pedido inválido: fornecedor curto, quantidade 0 e data inválida.
+  // (A validação para na primeira falha de cada linha, por isso a data
+  // inválida precisa de uma segunda linha para ser contada.)
+  const badOrder = validatePurchaseOrderPayload({
+    supplier: 'X',
+    items: [
+      { itemId: 1, quantity: 0, expiresOn: '30/06/2027' },
+      { itemId: 2, quantity: 1, expiresOn: '30/06/2027' },
+    ],
+  });
+  assert.equal(badOrder.ok, false, 'pedido inválido deveria falhar');
+  assert.ok(badOrder.errors.length >= 3, `pedido inválido deveria ter ao menos 3 erros, tem ${badOrder.errors.length}: ${badOrder.errors.join(' | ')}`);
+
+  const emptyOrder = validatePurchaseOrderPayload({ supplier: 'Distribuidora Sintética', items: [] });
+  assert.equal(emptyOrder.ok, false, 'pedido sem linhas deveria falhar');
+
+  // Recebimento sem linhas recebe tudo com os dados do pedido.
+  const receiveAll = validatePurchaseOrderReceivePayload({});
+  assert.equal(receiveAll.ok, true, `recebimento sem linhas deveria passar: ${JSON.stringify(receiveAll.errors)}`);
+  assert.deepEqual(receiveAll.value.lines, []);
+
+  const receiveOverride = validatePurchaseOrderReceivePayload({
+    lines: [{ lineId: 7, batchNumber: 'LUV-2026-002', expiresOn: '2027-01-31' }],
+  });
+  assert.equal(receiveOverride.ok, true, `recebimento com override deveria passar: ${JSON.stringify(receiveOverride.errors)}`);
+  assert.equal(receiveOverride.value.lines[0].lineId, 7);
+
+  const receiveBad = validatePurchaseOrderReceivePayload({ lines: [{ lineId: 0 }] });
+  assert.equal(receiveBad.ok, false, 'recebimento com lineId inválido deveria falhar');
 
   console.log('Testes unitários dos validadores do Almoxarifado concluídos com sucesso.');
 }

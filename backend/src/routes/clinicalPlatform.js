@@ -3,6 +3,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const { minimizePatientFields } = require('../services/resourceScope');
 const { createKeyProvider, encryptField, blindIndex } = require('../services/dataEncryption');
+const { issueFefo } = require('../services/warehouseStock');
 
 const RESOURCE_DEFS = Object.freeze({
  'soap-notes':{type:'soap',permission:'records.read',write:'records.write',professional:true,required:['patientCpf','subjective','objective','assessment','plan','diagnosisSystem','diagnosisCode'],allowed:['patientCpf','subjective','objective','assessment','plan','diagnosisSystem','diagnosisCode','diagnosisDescription','familyHistory','medicationsInUse','allergiesReviewed','recordedAt']},
@@ -695,6 +696,13 @@ const dispenseHandler=async(req,res,next)=>{
  if(!ensureUnit(req,res))return;if(!usingPostgres())return unavailable(res);
  const id=Number(req.params.id||req.body?.prescriptionRecordId),quantity=Number(req.body?.quantity);
  if(!Number.isSafeInteger(id)||!Number.isFinite(quantity)||quantity<=0)return res.status(400).json({erro:'Prescrição e quantidade válida são obrigatórias.'});
+ // Integração com o almoxarifado (migration 20261206_warehouse_dispensing_link.sql):
+ // se a tabela de vínculo existir, a dispensação também baixa o estoque do
+ // item vinculado, na mesma transação (services/warehouseStock.js). Sem a
+ // migration, dispensa só medicamentos, como antes. to_regclass nunca falha
+ // por tabela ausente, então a checagem é segura antes do BEGIN.
+ let warehouseLinkSchema=false;
+ try{const schema=await getPool().query("SELECT to_regclass('public.warehouse_item_medications') AS link_table");warehouseLinkSchema=!!schema.rows[0]?.link_table;}catch{warehouseLinkSchema=false;}
  const client=await getPool().connect();
  try{await client.query('BEGIN');
   const p=await client.query("SELECT id,patient_cpf,data FROM clinical_records WHERE id=$1 AND resource_type='prescription' AND unit_id=$2 FOR UPDATE",[id,unitOf(req)]);
@@ -719,8 +727,31 @@ const dispenseHandler=async(req,res,next)=>{
   }
   const a=actorOf(req),event=await client.query('INSERT INTO clinical_records(resource_type,patient_cpf,unit_id,status,data,created_by,created_by_role,supersedes_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,created_at',
    ['dispensation',p.rows[0].patient_cpf,unitOf(req),'dispensed',JSON.stringify({prescriptionRecordId:id,quantity,allocations}),a.username,a.role,id]);
-  await audit(req,client,'create','dispensation',event.rows[0].id,p.rows[0].patient_cpf,{prescriptionRecordId:id,quantity,lotCount:allocations.length});
-  await client.query('COMMIT');return res.status(201).json({dispensation:event.rows[0],allocations,fefo:true});
+  // Baixa do almoxarifado, mesma transação: se o medicamento tem item
+  // vinculado na unidade, baixa a mesma quantidade via FEFO e registra
+  // warehouse_movements com prescription/dispensation. Sem estoque válido
+  // no almoxarifado, nada é dispensado (409 INSUFFICIENT_WAREHOUSE_STOCK
+  // com rollback total, inclusive da baixa em medication_lots). Sem vínculo
+  // ou com item inativo, dispensa só medicamentos.
+  let warehouse=null;
+  if(warehouseLinkSchema&&medCode){
+   const link=await client.query('SELECT warehouse_item_id FROM warehouse_item_medications WHERE unit_id=$1 AND medication_code=$2',[unitOf(req),medCode]);
+   if(link.rowCount){
+    const itemId=Number(link.rows[0].warehouse_item_id);
+    const item=await client.query('SELECT id FROM warehouse_items WHERE id=$1 AND unit_id=$2 AND active=TRUE',[itemId,unitOf(req)]);
+    if(item.rowCount){
+     try{
+      const result=await issueFefo(client,{unitId:unitOf(req),itemId,quantity,reason:`Dispensação da prescrição #${id} (${medCode}).`,actor:a,prescriptionRecordId:id,dispensationRecordId:Number(event.rows[0].id)});
+      warehouse={itemId,allocations:result.allocations};
+     }catch(error){
+      if(error?.code==='INSUFFICIENT_STOCK'){await client.query('ROLLBACK');return res.status(409).json({erro:'Estoque do almoxarifado insuficiente para a dispensação do medicamento vinculado.',codigo:'INSUFFICIENT_WAREHOUSE_STOCK'});}
+      throw error;
+     }
+    }
+   }
+  }
+  await audit(req,client,'create','dispensation',event.rows[0].id,p.rows[0].patient_cpf,{prescriptionRecordId:id,quantity,lotCount:allocations.length,warehouseItemId:warehouse?warehouse.itemId:undefined,warehouseAllocations:warehouse?warehouse.allocations:undefined});
+  await client.query('COMMIT');const response={dispensation:event.rows[0],allocations,fefo:true};if(warehouse)response.warehouse=warehouse;return res.status(201).json(response);
  }catch(e){await client.query('ROLLBACK').catch(()=>{});return next(e);}finally{client.release();}
 };
 router.post('/api/v1/prescriptions/:id/dispense',requirePermission('prescriptions.dispense'),dispenseHandler);

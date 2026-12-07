@@ -12,9 +12,18 @@ import { PatientsPage } from './pages/Patients';
 import { WarehousePage } from './pages/Warehouse';
 import { PERMISSION_BY_PATH, canAccessPermission } from './access';
 
+function AccessDenied({ path }: { path: string }) {
+  return <div className="mx-auto max-w-xl p-6">
+    <h1 className="text-lg font-bold">Acesso restrito a este módulo</h1>
+    <p className="mt-2 text-sm muted">Seu perfil não possui permissão para abrir {path}. O administrador técnico, por exemplo, não recebe acesso clínico implícito: ele gerencia usuários, unidades e módulos, mas não abre pacientes, triagem ou farmácia. Use o menu lateral para abrir os módulos do seu perfil.</p>
+    <p className="mt-4 text-sm"><a className="font-semibold text-copper-700 dark:text-amber-300" href="/app/dashboard">Voltar ao painel operacional</a></p>
+  </div>;
+}
 function Protected({ path, children }: { path: string; children: ReactNode }) {
   const permission = PERMISSION_BY_PATH[path];
-  return canAccessPermission(permission) ? children : <Navigate to={canAccessPermission('dashboard.read') ? '/app/dashboard' : '/login'} replace />;
+  if (canAccessPermission(permission)) return children;
+  if (!canAccessPermission('dashboard.read')) return <Navigate to="/login" replace />;
+  return <AccessDenied path={path} />;
 }
 function AdminAdvanced({ page }: { page: string }) {
   return <AdvancedModulePage page={page} />;

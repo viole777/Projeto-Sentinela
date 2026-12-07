@@ -804,6 +804,28 @@ app.get("/consultas/fila", requirePermission("consultations.queue.read"), (req, 
     return res.json(queue);
 });
 
+// Fila e painel de chamada: triagens abertas da unidade ativa, para os
+// perfis de acolhimento/atendimento (queue.call). Antes não existia rota
+// para este módulo e a tela exibia "Módulo em preparação" sem chamar API.
+app.get("/fila", requirePermission("queue.call"), (req, res) => {
+    const db = readDB();
+    const unit = requireActiveUnit(req, res);
+    if (!unit) return;
+    const priority = (risco) => ({ vermelho: 0, amarelo: 1, verde: 2 })[String(risco || "").toLowerCase()] ?? 3;
+    const rows = filterByPatientScope(db.triagens || [], db, unit)
+        .filter(item => String(item.status || "").toLowerCase() !== "encerrada")
+        .sort((a, b) => priority(a.risco) - priority(b.risco) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")))
+        .map(item => ({
+            id: item.id,
+            paciente: item.pacienteNome || "Paciente",
+            prioridade: item.risco || "—",
+            entrada: item.createdAt || null,
+            status: item.status || "—",
+            setor: unit
+        }));
+    return res.json(rows);
+});
+
 // Encerramento da triagem preserva o histórico clínico e seus vínculos.
 app.post("/triagem/:id/encerrar", requirePermission("triage.close"), (req, res) => {
     const role = normalizeRole(req.user?.role || req.user?.tipo || "");
@@ -1327,9 +1349,19 @@ app.get("/dashboard", requirePermission("dashboard.read"), async (req, res) => {
     const leitosLivres = leitos.filter(l => l.status === "livre").length;
     const ocupacao = leitos.length ? Math.round(((leitos.length - leitosLivres) / leitos.length) * 100) : 0;
     const examesPendentes = (db.exames || []).filter(e => e.status === "pendente").length;
-    const fila = permissionsFor(role).includes("triage.read")
-        ? (db.triagens || []).slice(-5).reverse().map(t => ({ nome: t.pacienteNome, cpf: t.pacienteCpf, risco: t.risco, quando: t.createdAt }))
-        : [];
+    // A fila e o contador de triagens abertas mostram somente o que o perfil
+    // pode ver: triagem/enfermagem veem todas; o perfil médico vê apenas as
+    // aguardando atendimento (a fila de /app/consultas); demais perfis
+    // (ex.: admin técnico, sem acesso clínico) veem 0 — e não um contador
+    // que contradiz a fila vazia.
+    const canSeeTriage = permissionsFor(role).includes("triage.read");
+    const canSeeConsultQueue = permissionsFor(role).includes("consultations.queue.read");
+    const visibleTriages = canSeeTriage
+        ? (db.triagens || [])
+        : canSeeConsultQueue
+            ? (db.triagens || []).filter(item => String(item.status || "").toLowerCase() === "aguardando_medico")
+            : [];
+    const fila = visibleTriages.slice(-5).reverse().map(t => ({ nome: t.pacienteNome, cpf: t.pacienteCpf, risco: t.risco, quando: t.createdAt }));
     const atividade = (db.auditoria || []).slice(-6).reverse();
     const porCondicao = {};
     (db.pacientes || []).forEach(paciente => {
@@ -1371,7 +1403,7 @@ app.get("/dashboard", requirePermission("dashboard.read"), async (req, res) => {
     audit(req, "dashboard", { role, backend: store.backend() });
     res.json({
         role, nome: req.user.nome || req.user.usuario, backend: store.backend(),
-        cards, consultasHoje, triagensAbertas: (db.triagens || []).length,
+        cards, consultasHoje, triagensAbertas: visibleTriages.length,
         alertasAbertos: alertasAbertos.length, criticos, altos,
         prescPendentes, estoqueCritico, internados, leitosLivres, ocupacao, examesPendentes,
         proximos: fila, fila,

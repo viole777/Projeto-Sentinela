@@ -36,7 +36,7 @@ async function main() {
     max: 1
   });
   try {
-    const migrationPaths = ['20261112_clinical_platform.sql', '20261123_purchasing_professional_shifts.sql', '20261123_billing_denials_reports.sql', '20261123_billing_batch_validation.sql', '20261203_institutional_units.sql', '20261205_warehouse.sql', '20261206_warehouse_dispensing_link.sql', '20261206_warehouse_purchases.sql', '20261206_warehouse_audit_delete_action.sql'].map(file => path.join(__dirname, '..', 'database', 'migrations', file));
+    const migrationPaths = ['20261112_clinical_platform.sql', '20261123_purchasing_professional_shifts.sql', '20261123_billing_denials_reports.sql', '20261123_billing_batch_validation.sql', '20261203_institutional_units.sql', '20261205_warehouse.sql', '20261206_warehouse_dispensing_link.sql', '20261206_warehouse_purchases.sql', '20261206_warehouse_audit_delete_action.sql', '20261207_demo_scope_backfill.sql'].map(file => path.join(__dirname, '..', 'database', 'migrations', file));
     const statements = migrationPaths.flatMap(migrationPath => splitSqlStatements(fs.readFileSync(migrationPath, 'utf8'))).filter(statement => !/^(BEGIN|COMMIT)$/i.test(statement));
     await pool.query('BEGIN');
     try {

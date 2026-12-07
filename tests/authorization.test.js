@@ -54,6 +54,16 @@ async function invoke(handler, cookie = 'sentinela_session=valid-token') {
   assert.match(serverSource, /app\.get\("\/triagem", requirePermission\("triage\.read"\)/, 'triage workspace must remain protected by triage.read');
   assert.match(serverSource, /requestedTriageId/, 'consultations must bind to the selected triage record');
   assert.match(serverSource, /permissionsFor\(role\)\.includes\("triage\.read"\)/, 'dashboard must not expose triage queue to roles without triage.read');
+  assert.match(serverSource, /triagensAbertas: visibleTriages\.length/, 'dashboard triage counter must agree with the queue the profile can see');
+  assert.match(serverSource, /app\.get\("\/fila", requirePermission\("queue\.call"\)/, 'call queue must have a real backend route gated by queue.call');
+  const appSource = fs.readFileSync(path.join(__dirname, '../frontend-v2/src/App.tsx'), 'utf8');
+  assert.match(appSource, /function AccessDenied\(/, 'denied modules must explain the restriction instead of silently redirecting');
+  const advancedSource = fs.readFileSync(path.join(__dirname, '../frontend-v2/src/pages/AdvancedModules.tsx'), 'utf8');
+  const blockedSet = advancedSource.match(/blockedModuleEndpoints\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  assert.ok(blockedSet && !blockedSet[1].includes("'/fila'"), 'call queue must not stay in the blocked-endpoint list');
+  assert.ok(advancedSource.includes("'/fila':'queue.call'"), 'call queue reads must be permission-gated by queue.call');
+  const workspacesSource = fs.readFileSync(path.join(__dirname, '../frontend-v2/src/pages/OperationalWorkspaces.tsx'), 'utf8');
+  assert.ok(workspacesSource.includes('UNIT_CONTEXT_REQUIRED'), 'workspaces must explain a missing unit link instead of a bare empty list');
 
 
   assert.ok(ROLE_PERMISSIONS.triagem.includes('triage.write'));

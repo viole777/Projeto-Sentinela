@@ -215,6 +215,17 @@ function routeBlock(source, signature) {
   assert.match(dbSource, /unidade: p\.unit_id \|\| null/, 'espelho Postgres deve preservar a unidade do paciente');
   assert.match(dbSource, /unit_id = COALESCE\(EXCLUDED\.unit_id, patients\.unit_id\)/, 'sync de pacientes deve persistir a unidade sem apagar a existente');
 
+  // ── Backfill de escopo da demo (migration 20261207) ─────────────────
+  // Pacientes demo criados antes do escopo por unidade tinham unit_id NULL
+  // e eram excluídos das listas (falha fechada); o backfill os atribui à
+  // UTI e vincula o atendimento. Nenhum filtro é afrouxado.
+  const backfill = fs.readFileSync(path.join(__dirname, '../database/migrations/20261207_demo_scope_backfill.sql'), 'utf8');
+  assert.match(backfill, /UPDATE patients\s+SET unit_id = 'UTI'\s+WHERE unit_id IS NULL/, 'backfill deve atribuir a UTI aos pacientes demo sem unidade');
+  assert.match(backfill, /user_unit_memberships/, 'backfill deve vincular o atendimento à UTI');
+  assert.match(backfill, /username = 'atendimento'/, 'backfill deve vincular o usuário atendimento');
+  const applyRunner = fs.readFileSync(path.join(__dirname, '../scripts/apply-clinical-platform-migration.js'), 'utf8');
+  assert.match(applyRunner, /20261207_demo_scope_backfill\.sql/, 'runner deve incluir o backfill de escopo');
+
   // ── Matriz de autorização documenta escopo e limitações ─────────────
   const matrix = fs.readFileSync(path.join(__dirname, '../docs/AUTHORIZATION_MATRIX.md'), 'utf8');
   assert.match(matrix, /Escopo por unidade nas rotas legadas/, 'matriz deve registrar o escopo implementado');

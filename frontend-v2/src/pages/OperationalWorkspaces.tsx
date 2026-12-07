@@ -24,7 +24,13 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   if (init?.body) headers.set('Content-Type', 'application/json');
   const response = await fetch(url, { credentials: 'include', ...init, headers });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(String(body.erro || body.error || `Falha na operação (HTTP ${response.status}).`));
+  if (!response.ok) {
+    const message = String(body.erro || body.error || `Falha na operação (HTTP ${response.status}).`);
+    if (body.codigo === 'UNIT_CONTEXT_REQUIRED') {
+      throw new Error(`${message} Sua conta ainda não está vinculada a uma unidade ativa — peça ao administrador para vincular sua conta em Acesso por unidade; sem isso, as listas clínicas ficam vazias.`);
+    }
+    throw new Error(message);
+  }
   return body as T;
 }
 function ErrorNotice({ message }: { message: string }) {
